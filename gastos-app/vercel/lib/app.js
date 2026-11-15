@@ -8,27 +8,40 @@ function vista(state) {
   const cfg = state.config || {};
   const corte = cfg.liquidadoHasta || 0;
   const movimientos = Object.entries(state.movimientos || {}).map(([id, m]) => ({
-    id, fecha: m.fecha || '', tipo: m.tipo === 'Ingreso' ? 'Ingreso' : 'Gasto', descripcion: String(m.descripcion || ''),
+    id, fecha: m.fecha || '', tipo: TIPOS.includes(m.tipo) ? m.tipo : 'Gasto', descripcion: String(m.descripcion || ''),
+    de: String(m.de || ''),
     moneda: m.moneda === 'ARS' ? 'ARS' : 'USD', monto: Number(m.monto) || 0, persona: String(m.persona || ''),
     nota: String(m.nota || ''), origen: String(m.origen || ''),
     liquidado: !!m.liquidado || (corte > 0 && (Number(m.creado) || 0) <= corte)
   }));
   const personas = [];
-  const add = p => { if (p && !personas.includes(p)) personas.push(p); };
+  const add = p => { if (p && p !== CAJA && !personas.includes(p)) personas.push(p); };
   (cfg.personas || []).forEach(add); movimientos.forEach(m => add(m.persona)); (cfg.socios || []).forEach(add);
   return { config: { dolar: Number(cfg.dolar) || 1550, socios: (cfg.socios || []).slice() }, personas, movimientos };
 }
 
+// Gasto: lo pagó `persona`. Ingreso: lo cobró `persona` (vacío = caja común).
+// Devolución: `de` (un socio o "Caja común") le paga a `persona`; no es gasto ni ingreso, solo mueve saldos.
+const TIPOS = ['Gasto', 'Ingreso', 'Devolución'];
+export const CAJA = 'Caja común';
+
 function validarMovimiento(mov = {}) {
-  const tipo = mov.tipo === 'Ingreso' ? 'Ingreso' : 'Gasto';
+  const tipo = TIPOS.includes(mov.tipo) ? mov.tipo : 'Gasto';
   const monto = Number(mov.monto);
   if (!(monto > 0)) throw new Error('El monto tiene que ser un número mayor a 0.');
-  const descripcion = String(mov.descripcion || '').trim().slice(0, 300);
-  if (!descripcion) throw new Error('Falta la descripción.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(mov.fecha || ''))) throw new Error('Fecha inválida.');
   const persona = String(mov.persona || '').trim().slice(0, 60);
+  const de = tipo === 'Devolución' ? String(mov.de || '').trim().slice(0, 60) : '';
   if (tipo === 'Gasto' && !persona) throw new Error('Indicá quién hizo el gasto.');
-  return { fecha: mov.fecha, tipo, descripcion, moneda: mov.moneda === 'ARS' ? 'ARS' : 'USD',
+  if (tipo === 'Devolución') {
+    if (!de) throw new Error('Indicá quién hace la devolución.');
+    if (!persona) throw new Error('Indicá a quién se le devuelve.');
+    if (de === persona) throw new Error('Quien devuelve y quien recibe tienen que ser distintos.');
+  }
+  let descripcion = String(mov.descripcion || '').trim().slice(0, 300);
+  if (!descripcion && tipo === 'Devolución') descripcion = 'Devolución ' + de + ' → ' + persona;
+  if (!descripcion) throw new Error('Falta la descripción.');
+  return { fecha: mov.fecha, tipo, descripcion, de, moneda: mov.moneda === 'ARS' ? 'ARS' : 'USD',
     monto: Math.round(monto * 100) / 100, persona, nota: String(mov.nota || '').trim().slice(0, 500),
     liquidado: false, origen: 'App', creado: Date.now() };
 }

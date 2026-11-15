@@ -25,7 +25,11 @@ consulta en la app; la planilla ya no se usa.
 
 ### Formato de los datos (`gastos/estado.json`)
 
-- `movimientos.<id>`: `fecha` (aaaa-mm-dd), `tipo` (Gasto/Ingreso), `descripcion`, `moneda` (USD/ARS),
+- Tipos de movimiento: **Gasto** (`persona` = quién pagó), **Ingreso** (`persona` = quién cobró; vacío = caja
+  común) y **Devolución** (`de` le paga a `persona`; no es gasto ni ingreso, solo baja lo que se le debe a quien
+  la recibe y sube el saldo de quien la hace). En “Para quedar a mano” cada transferencia sugerida tiene un
+  botón para registrarla como devolución.
+- `movimientos.<id>`: `fecha` (aaaa-mm-dd), `tipo` (Gasto/Ingreso), `descripcion`, `de` (solo devoluciones), `moneda` (USD/ARS),
   `monto`, `persona`, `nota`, `liquidado`, `origen`, `creado` (ms).
 - `config`: `dolar`, `socios`, `personas`, `liquidadoHasta` (ms: lo creado antes queda liquidado).
 

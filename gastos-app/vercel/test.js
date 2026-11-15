@@ -47,3 +47,12 @@ test('corrige datos viejos: lo de la planilla queda pendiente, lo liquidado en l
   assert.deepStrictEqual(d.movimientos.map(m => [m.id, m.liquidado]), [['a', false], ['b', true]]);
   assert.strictEqual(JSON.parse(fs.readFileSync(process.env.LOCAL_DATA_FILE, 'utf8')).schema, 2);
 });
+
+test('registra devoluciones', async () => {
+  fs.rmSync(process.env.LOCAL_DATA_FILE, { force: true });
+  let d = await ejecutar({ pass: P, fn: 'addMovimiento', args: [{ fecha: '2026-11-15', tipo: 'Devolución', de: 'Caja común', persona: 'GCM', moneda: 'USD', monto: 500 }] });
+  const dev = d.movimientos.find(m => m.tipo === 'Devolución');
+  assert.deepStrictEqual([dev.de, dev.persona, dev.monto, dev.descripcion], ['Caja común', 'GCM', 500, 'Devolución Caja común → GCM']);
+  await assert.rejects(ejecutar({ pass: P, fn: 'addMovimiento', args: [{ fecha: '2026-11-15', tipo: 'Devolución', de: 'EW', persona: 'EW', monto: 5 }] }), /distintos/);
+  await assert.rejects(ejecutar({ pass: P, fn: 'addMovimiento', args: [{ fecha: '2026-11-15', tipo: 'Devolución', persona: 'EW', monto: 5 }] }), /quién hace/);
+});
