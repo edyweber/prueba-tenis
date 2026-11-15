@@ -21,8 +21,10 @@ function vista(state) {
 }
 
 // Gasto: lo pagó `persona`. Ingreso: lo cobró `persona` (vacío = caja común).
-// Devolución: `de` (un socio o "Caja común") le paga a `persona`; no es gasto ni ingreso, solo mueve saldos.
-const TIPOS = ['Gasto', 'Ingreso', 'Devolución'];
+// Devolución: `de` (un socio o "Caja común") le devuelve a `persona` lo que gastó; no es gasto ni ingreso.
+// Reparto: `de` (normalmente la caja común) le paga a `persona` parte de la ganancia; tampoco es gasto ni ingreso.
+const TIPOS = ['Gasto', 'Ingreso', 'Devolución', 'Reparto'];
+const TRANSFERENCIAS = ['Devolución', 'Reparto'];
 export const CAJA = 'Caja común';
 
 function validarMovimiento(mov = {}) {
@@ -31,15 +33,17 @@ function validarMovimiento(mov = {}) {
   if (!(monto > 0)) throw new Error('El monto tiene que ser un número mayor a 0.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(mov.fecha || ''))) throw new Error('Fecha inválida.');
   const persona = String(mov.persona || '').trim().slice(0, 60);
-  const de = tipo === 'Devolución' ? String(mov.de || '').trim().slice(0, 60) : '';
+  const esTransferencia = TRANSFERENCIAS.includes(tipo);
+  const de = esTransferencia ? String(mov.de || '').trim().slice(0, 60) : '';
   if (tipo === 'Gasto' && !persona) throw new Error('Indicá quién hizo el gasto.');
-  if (tipo === 'Devolución') {
-    if (!de) throw new Error('Indicá quién hace la devolución.');
-    if (!persona) throw new Error('Indicá a quién se le devuelve.');
-    if (de === persona) throw new Error('Quien devuelve y quien recibe tienen que ser distintos.');
+  if (esTransferencia) {
+    if (!de) throw new Error(tipo === 'Reparto' ? 'Indicá de dónde sale la plata.' : 'Indicá quién hace la devolución.');
+    if (!persona) throw new Error(tipo === 'Reparto' ? 'Indicá qué socio cobra.' : 'Indicá a quién se le devuelve.');
+    if (de === persona) throw new Error('Quien paga y quien recibe tienen que ser distintos.');
   }
   let descripcion = String(mov.descripcion || '').trim().slice(0, 300);
   if (!descripcion && tipo === 'Devolución') descripcion = 'Devolución ' + de + ' → ' + persona;
+  if (!descripcion && tipo === 'Reparto') descripcion = 'Reparto de ganancia ' + de + ' → ' + persona;
   if (!descripcion) throw new Error('Falta la descripción.');
   return { fecha: mov.fecha, tipo, descripcion, de, moneda: mov.moneda === 'ARS' ? 'ARS' : 'USD',
     monto: Math.round(monto * 100) / 100, persona, nota: String(mov.nota || '').trim().slice(0, 500),

@@ -56,3 +56,10 @@ test('registra devoluciones', async () => {
   await assert.rejects(ejecutar({ pass: P, fn: 'addMovimiento', args: [{ fecha: '2026-11-15', tipo: 'Devolución', de: 'EW', persona: 'EW', monto: 5 }] }), /distintos/);
   await assert.rejects(ejecutar({ pass: P, fn: 'addMovimiento', args: [{ fecha: '2026-11-15', tipo: 'Devolución', persona: 'EW', monto: 5 }] }), /quién hace/);
 });
+
+test('registra repartos de ganancia', async () => {
+  const d = await ejecutar({ pass: P, fn: 'addMovimiento', args: [{ fecha: '2026-11-15', tipo: 'Reparto', de: 'Caja común', persona: 'JG', moneda: 'USD', monto: 1000 }] });
+  const r = d.movimientos.find(m => m.tipo === 'Reparto');
+  assert.deepStrictEqual([r.de, r.persona, r.monto, r.descripcion], ['Caja común', 'JG', 1000, 'Reparto de ganancia Caja común → JG']);
+  await assert.rejects(ejecutar({ pass: P, fn: 'addMovimiento', args: [{ fecha: '2026-11-15', tipo: 'Reparto', de: 'Caja común', monto: 5 }] }), /qué socio/);
+});

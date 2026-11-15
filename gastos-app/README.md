@@ -29,6 +29,9 @@ consulta en la app; la planilla ya no se usa.
   común) y **Devolución** (`de` le paga a `persona`; no es gasto ni ingreso, solo baja lo que se le debe a quien
   la recibe y sube el saldo de quien la hace). En “Para quedar a mano” cada transferencia sugerida tiene un
   botón para registrarla como devolución.
+- **Reparto** (`de`, normalmente la caja común, le paga a `persona` parte de la ganancia). La sección “Reparto de
+  ganancia” muestra a cada socio cuánto le corresponde (ganancia total / socios), cuánto cobró y cuánto le
+  falta, y cuánta plata queda en la caja común.
 - `movimientos.<id>`: `fecha` (aaaa-mm-dd), `tipo` (Gasto/Ingreso), `descripcion`, `de` (solo devoluciones), `moneda` (USD/ARS),
   `monto`, `persona`, `nota`, `liquidado`, `origen`, `creado` (ms).
 - `config`: `dolar`, `socios`, `personas`, `liquidadoHasta` (ms: lo creado antes queda liquidado).

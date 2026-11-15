@@ -106,6 +106,13 @@
         <h2 style="margin-top:16px">Devoluciones pendientes</h2>
         <div id="transferencias" class="scroll"></div>
       </div>
+      <div class="card" style="grid-column: 1 / -1">
+        <h2>Reparto de ganancia</h2>
+        <p class="muted" id="repartoExplica"></p>
+        <div class="scroll"><table id="tblReparto"></table></div>
+        <h2 style="margin-top:16px">Repartos pendientes</h2>
+        <div id="repartosPendientes" class="scroll"></div>
+      </div>
       <div class="card">
         <h2>Gastos por persona</h2>
         <div class="scroll"><table id="tblPersonas"></table></div>
@@ -176,6 +183,26 @@
           <button class="btn">Guardar devolución</button>
         </form>
       </div>
+      <div class="card">
+        <h2 class="resultado">Registrar reparto de ganancia</h2>
+        <p class="muted">Cuando un socio cobra parte de la ganancia. No es gasto ni ingreso: solo baja lo que le falta cobrar.</p>
+        <form id="formReparto" data-tipo="Reparto">
+          <div class="row2">
+            <label>Fecha <input type="date" name="fecha" required></label>
+            <label>Monto <input name="monto" type="number" step="0.01" min="0.01" required></label>
+          </div>
+          <div class="row2">
+            <label>Sale de <select name="de" required></select></label>
+            <label>Socio que cobra <select name="persona" required></select></label>
+          </div>
+          <div class="row2">
+            <label>Moneda <select name="moneda"><option>USD</option><option>ARS</option></select></label>
+            <label>Nota <input name="nota" placeholder="Ej: transferencia Banco"></label>
+          </div>
+          <input type="hidden" name="descripcion">
+          <button class="btn">Guardar reparto</button>
+        </form>
+      </div>
     </div>
     <datalist id="conceptos"></datalist>
   </section>
@@ -185,7 +212,7 @@
     <div class="card">
       <div class="filters">
         <input id="fBuscar" placeholder="Buscar…">
-        <select id="fTipo"><option value="">Todos los tipos</option><option>Gasto</option><option>Ingreso</option><option>Devolución</option></select>
+        <select id="fTipo"><option value="">Todos los tipos</option><option>Gasto</option><option>Ingreso</option><option>Devolución</option><option value="Reparto">Reparto de ganancia</option></select>
         <select id="fPersona"></select>
         <select id="fMes"></select>
         <select id="fEstado"><option value="">Todos</option><option value="pend">Pendientes</option><option value="liq">Liquidados</option></select>
@@ -306,6 +333,29 @@
   function isGasto(m) { return m.tipo === 'Gasto'; }
   function isIngreso(m) { return m.tipo === 'Ingreso'; }
   function isDevolucion(m) { return m.tipo === 'Devolución'; }
+  function isReparto(m) { return m.tipo === 'Reparto'; }
+
+  /**
+   * Reparto de ganancia: la ganancia total (todos los ingresos − todos los gastos) se reparte en partes iguales.
+   *   corresponde = ganancia / socios;  cobro = repartos recibidos;  falta = corresponde − cobro.
+   * Caja común: lo que entró (ingresos sin socio) menos lo que salió de ella (gastos sin socio, devoluciones y repartos).
+   */
+  function calcularReparto() {
+    var socios = state.config.socios, all = state.movimientos;
+    var ganancia = sum(all.filter(isIngreso), enUSD) - sum(all.filter(isGasto), enUSD);
+    var corresponde = socios.length ? ganancia / socios.length : 0;
+    var filas = socios.map(function (s) {
+      var cobro = sum(all.filter(function (m) { return isReparto(m) && m.persona === s; }), enUSD) -
+        sum(all.filter(function (m) { return isReparto(m) && m.de === s; }), enUSD);
+      return { nombre: s, corresponde: corresponde, cobro: cobro, falta: corresponde - cobro };
+    });
+    var esCaja = function (p) { return !p || p === CAJA; };
+    var caja = sum(all.filter(function (m) { return isIngreso(m) && esCaja(m.persona); }), enUSD)
+      - sum(all.filter(function (m) { return isGasto(m) && socios.indexOf(m.persona) < 0; }), enUSD)
+      - sum(all.filter(function (m) { return (isDevolucion(m) || isReparto(m)) && esCaja(m.de); }), enUSD)
+      + sum(all.filter(function (m) { return (isDevolucion(m) || isReparto(m)) && esCaja(m.persona); }), enUSD);
+    return { ganancia: ganancia, corresponde: corresponde, filas: filas, caja: caja };
+  }
 
 
   // ------------------------------------------------ render
@@ -354,9 +404,27 @@
     if (s.cajaGastos) {
       $('#transferencias').innerHTML += '<p class="muted">Hay ' + usd(s.cajaGastos) + ' en gastos sin persona asignada: se toman como pagados por la ' + CAJA + ' y no se devuelven.</p>';
     }
-    // --- Ganancia (informativo): ingresos − gastos, repartido en partes iguales
-    $('#saldoExplica').innerHTML = 'Lo que cada socio pagó de su bolsillo y todavía no se le devolvió. ' +
-      'Aparte, la ganancia (ingresos − gastos) es de <b class="resultado">' + usd(s.resultado) + '</b>: ' + usd(s.parte) + ' para cada uno de los ' + s.filas.length + ' socios.';
+    $('#saldoExplica').innerHTML = 'Lo que cada socio pagó de su bolsillo y todavía no se le devolvió. La ganancia va aparte, en “Reparto de ganancia”.';
+
+    // --- Reparto de ganancia
+    var r = calcularReparto();
+    $('#repartoExplica').innerHTML = 'Ganancia (ingresos − gastos): <b class="resultado">' + usd(r.ganancia) + '</b>, en partes iguales entre ' +
+      r.filas.length + ' socios = ' + usd(r.corresponde) + ' cada uno. En la ' + CAJA + ' quedan <b>' + usd(r.caja) + '</b>.';
+    $('#tblReparto').innerHTML = '<tr><th>Socio</th><th class="n">Le corresponde</th><th class="n">Ya cobró</th><th class="n">Falta cobrar</th></tr>' +
+      r.filas.map(function (f) {
+        return '<tr><td>' + esc(f.nombre) + '</td><td class="n">' + usd(f.corresponde) + '</td><td class="n resultado">' + usd(f.cobro) +
+          '</td><td class="n"><b>' + usd(f.falta) + '</b>' + (f.falta < -0.005 ? '<div class="muted" style="font-weight:400">cobró de más</div>' : '') + '</td></tr>';
+      }).join('') +
+      '<tr><td><b>Total</b></td><td class="n"><b>' + usd(r.ganancia) + '</b></td><td class="n resultado"><b>' + usd(sum(r.filas, function (f) { return f.cobro; })) + '</b></td><td></td></tr>';
+    var aCobrar = r.filas.filter(function (f) { return f.falta > 0.005; });
+    $('#repartosPendientes').innerHTML = aCobrar.length ? '<table>' + aCobrar.map(function (f) {
+      return '<tr><td>' + CAJA + ' → ' + esc(f.nombre) + '</td><td class="n"><b>' + usd(f.falta) + '</b></td>' +
+        '<td class="n w"><button class="btn ghost" style="padding:3px 10px" data-rep-a="' + esc(f.nombre) +
+        '" data-rep-monto="' + (Math.round(f.falta * 100) / 100) + '">Registrar reparto</button></td></tr>';
+    }).join('') + '</table>' : '<p class="muted">No hay ganancia pendiente de repartir.</p>';
+    if (r.caja < sum(aCobrar, function (f) { return f.falta; }) - 0.005 && aCobrar.length) {
+      $('#repartosPendientes').innerHTML += '<p class="muted">Ojo: en la ' + CAJA + ' hay menos plata (' + usd(r.caja) + ') que lo que falta repartir. Puede faltar cobrar ingresos o haber gastos pendientes de devolver.</p>';
+    }
 
     // por persona (todos los gastos)
     var porPersona = groupBy(G, function (m) { return sinAsignar(m.persona); });
@@ -415,6 +483,9 @@
     var conCaja = state.config.socios.concat(personas.filter(function (p) { return state.config.socios.indexOf(p) < 0; }), [CAJA]);
     dd.innerHTML = options(conCaja, dd.value || CAJA, 'Elegí…');
     da.innerHTML = options(conCaja, da.value, 'Elegí…');
+    var rd = $('#formReparto [name=de]'), ra = $('#formReparto [name=persona]');
+    rd.innerHTML = options(conCaja, rd.value || CAJA, 'Elegí…');
+    ra.innerHTML = options(state.config.socios, ra.value, 'Elegí…');
     fg.innerHTML = options(personas, fg.value, 'Elegí…');
     fi.innerHTML = options(personas, fi.value, 'Caja común / sin asignar');
     var fp = $('#fPersona'), fm = $('#fMes');
@@ -445,10 +516,10 @@
     $('#movTotal').textContent = list.length + ' movimientos · gastos ' + usd(g) + ' · ingresos ' + usd(i);
     $('#tblMov').innerHTML = '<tr><th>Fecha</th><th>Descripción</th><th>Persona</th><th class="n">Monto</th><th class="n hide-sm">En USD</th><th></th></tr>' +
       list.map(function (m) {
-        var cls = m.tipo === 'Gasto' ? 'gasto' : m.tipo === 'Ingreso' ? 'ingreso' : 'devolucion', sign = m.tipo === 'Gasto' ? '−' : m.tipo === 'Ingreso' ? '+' : '↪';
+        var cls = m.tipo === 'Gasto' ? 'gasto' : m.tipo === 'Ingreso' ? 'ingreso' : m.tipo === 'Reparto' ? 'resultado' : 'devolucion', sign = m.tipo === 'Gasto' ? '−' : m.tipo === 'Ingreso' ? '+' : '↪';
         return '<tr><td>' + fechaTxt(m.fecha) + '</td><td>' + esc(m.descripcion) +
           (m.liquidado ? ' <span class="pill">liquidado</span>' : '') +
-          (m.nota ? '<div class="muted">' + esc(m.nota) + '</div>' : '') + '</td><td>' + (isDevolucion(m) ? esc(m.de) + ' → ' + esc(m.persona) : esc(sinAsignar(m.persona))) +
+          (m.nota ? '<div class="muted">' + esc(m.nota) + '</div>' : '') + '</td><td>' + (isDevolucion(m) || isReparto(m) ? esc(m.de) + ' → ' + esc(m.persona) : esc(sinAsignar(m.persona))) +
           '</td><td class="n ' + cls + '">' + sign + ' ' + orig(m) + '</td><td class="n hide-sm muted">' + usd(enUSD(m)) +
           '</td><td class="n"><button class="btn danger w" title="Borrar" data-del="' + esc(m.id) + '">✕</button></td></tr>';
       }).join('');
@@ -490,7 +561,7 @@
       mov.monto = Number(mov.monto);
       busy(form.querySelector('button'), call('addMovimiento', mov)).then(function () {
         form.descripcion.value = ''; form.monto.value = ''; form.nota.value = '';
-        toast((mov.tipo === 'Gasto' ? 'Gasto guardado' : mov.tipo === 'Ingreso' ? 'Ingreso guardado' : 'Devolución registrada') + ' ✓');
+        toast((mov.tipo === 'Gasto' ? 'Gasto guardado' : mov.tipo === 'Ingreso' ? 'Ingreso guardado' : mov.tipo === 'Reparto' ? 'Reparto registrado' : 'Devolución registrada') + ' ✓');
       }).catch(function () {});
     });
   });
@@ -521,6 +592,11 @@
       busy(t, call('addMovimiento', { tipo: 'Devolución', fecha: today(), de: t.dataset.regDe, persona: t.dataset.regA,
         moneda: 'USD', monto: Number(t.dataset.regMonto), nota: 'Registrada desde “Para quedar a mano”' }))
         .then(function () { toast('Devolución registrada ✓'); }).catch(function () {});
+    }
+    if (t.dataset.repA && confirmado(t, 'Tocá de nuevo: ' + CAJA + ' → ' + t.dataset.repA + ' ' + usd(Number(t.dataset.repMonto)))) {
+      busy(t, call('addMovimiento', { tipo: 'Reparto', fecha: today(), de: CAJA, persona: t.dataset.repA,
+        moneda: 'USD', monto: Number(t.dataset.repMonto), nota: 'Registrado desde “Repartos pendientes”' }))
+        .then(function () { toast('Reparto registrado ✓'); }).catch(function () {});
     }
     if (t.dataset.action === 'liquidar' && confirmado(t, 'Tocá de nuevo para confirmar: los saldos vuelven a cero')) {
       busy(t, call('liquidarTodo')).then(function () { toast('Cuentas saldadas ✓'); }).catch(function () {});
