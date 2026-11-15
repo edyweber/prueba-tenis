@@ -100,10 +100,10 @@
     <div class="kpis" id="kpis"></div>
     <div class="grid">
       <div class="card" style="grid-column: 1 / -1">
-        <h2>Cuentas entre socios (pendientes de saldar)</h2>
+        <h2>Gastos a devolver a cada socio</h2>
         <p class="muted" id="saldoExplica"></p>
         <div class="scroll"><table id="tblSaldos"></table></div>
-        <h2 style="margin-top:16px">Para quedar a mano</h2>
+        <h2 style="margin-top:16px">Devoluciones pendientes</h2>
         <div id="transferencias" class="scroll"></div>
       </div>
       <div class="card">
@@ -278,47 +278,35 @@
    * la caja también tiene saldo (lo que cobró menos lo que pagó), así la suma de todos los saldos da cero
    * y las transferencias sugeridas incluyen repartir lo que hay en la caja.
    */
+  /**
+   * Gastos a devolver (sobre movimientos no liquidados):
+   *   pagado    = gastos que el socio pagó de su bolsillo
+   *   devuelto  = devoluciones que recibió − devoluciones que él hizo a otros
+   *   pendiente = pagado − devuelto  (positivo: falta devolverle; negativo: se le devolvió de más)
+   * La ganancia (ingresos − gastos) se muestra aparte, repartida en partes iguales.
+   */
   function calcularSaldos() {
     var socios = state.config.socios;
     var pend = state.movimientos.filter(function (m) { return !m.liquidado; });
     var gastos = sum(pend.filter(isGasto), enUSD);
     var ingresos = sum(pend.filter(isIngreso), enUSD);
-    var resultado = ingresos - gastos;
+    var resultado = sum(state.movimientos.filter(isIngreso), enUSD) - sum(state.movimientos.filter(isGasto), enUSD);
     var parte = socios.length ? resultado / socios.length : 0;
     var filas = socios.map(function (s) {
-      var mios = pend.filter(function (m) { return m.persona === s; });
-      var pagado = sum(mios.filter(isGasto), enUSD);
-      var cobrado = sum(mios.filter(isIngreso), enUSD);
-      var recibio = sum(mios.filter(isDevolucion), enUSD);
-      var devolvio = sum(pend.filter(function (m) { return isDevolucion(m) && m.de === s; }), enUSD);
-      var devoluciones = recibio - devolvio;
-      return { nombre: s, pagado: pagado, cobrado: cobrado, devoluciones: devoluciones, parte: parte, saldo: pagado - cobrado + parte - devoluciones };
+      var pagado = sum(pend.filter(function (m) { return isGasto(m) && m.persona === s; }), enUSD);
+      var recibio = sum(pend.filter(function (m) { return isDevolucion(m) && m.persona === s; }), enUSD);
+      var hizo = sum(pend.filter(function (m) { return isDevolucion(m) && m.de === s; }), enUSD);
+      var devuelto = recibio - hizo;
+      return { nombre: s, pagado: pagado, devuelto: devuelto, pendiente: pagado - devuelto };
     });
-    var fuera = pend.filter(function (m) { return socios.indexOf(m.persona) < 0; });
-    var caja = { gastos: sum(fuera.filter(isGasto), enUSD), ingresos: sum(fuera.filter(isIngreso), enUSD),
-      devoluciones: sum(fuera.filter(isDevolucion), enUSD) - sum(pend.filter(function (m) { return isDevolucion(m) && socios.indexOf(m.de) < 0; }), enUSD) };
-    caja.saldo = caja.gastos - caja.ingresos - caja.devoluciones;
-    return { filas: filas, gastos: gastos, ingresos: ingresos, resultado: resultado, parte: parte, caja: caja, n: pend.length };
+    var faltaDevolver = sum(filas, function (f) { return Math.max(0, f.pendiente); });
+    var cajaGastos = sum(pend.filter(function (m) { return isGasto(m) && socios.indexOf(m.persona) < 0; }), enUSD);
+    return { filas: filas, gastos: gastos, ingresos: ingresos, resultado: resultado, parte: parte, faltaDevolver: faltaDevolver, cajaGastos: cajaGastos, n: pend.length };
   }
   function isGasto(m) { return m.tipo === 'Gasto'; }
   function isIngreso(m) { return m.tipo === 'Ingreso'; }
   function isDevolucion(m) { return m.tipo === 'Devolución'; }
 
-  /** Transferencias mínimas: los que deben le pagan a los que tienen saldo a favor. */
-  function transferencias(filas) {
-    var deudores = filas.filter(function (f) { return f.saldo < -0.01; }).map(function (f) { return { n: f.nombre, v: -f.saldo }; });
-    var acreedores = filas.filter(function (f) { return f.saldo > 0.01; }).map(function (f) { return { n: f.nombre, v: f.saldo }; });
-    deudores.sort(function (a, b) { return b.v - a.v; }); acreedores.sort(function (a, b) { return b.v - a.v; });
-    var out = [], i = 0, j = 0;
-    while (i < deudores.length && j < acreedores.length) {
-      var x = Math.min(deudores[i].v, acreedores[j].v);
-      out.push({ de: deudores[i].n, a: acreedores[j].n, monto: x });
-      deudores[i].v -= x; acreedores[j].v -= x;
-      if (deudores[i].v < 0.01) i++;
-      if (acreedores[j].v < 0.01) j++;
-    }
-    return out;
-  }
 
   // ------------------------------------------------ render
   function render() {
@@ -344,32 +332,31 @@
       kpi('Gastos totales', usd(tg), G.length + ' gastos', 'gasto'),
       kpi('Ingresos totales', usd(ti), I.length + ' ingresos', 'ingreso'),
       kpi('Resultado', usd(ti - tg), 'ingresos − gastos', 'resultado'),
-      kpi('Pendiente de liquidar', usd(s.gastos), 'gastos en ' + s.n + ' movimientos sin saldar', '')
+      kpi('Gastos a devolver', usd(s.faltaDevolver), (function (n) { return n === 1 ? '1 socio con plata pendiente' : n + ' socios con plata pendiente'; })(s.filas.filter(function (f) { return f.pendiente > 0.005; }).length), 'gasto')
     ].join('');
 
-    var liq = state.movimientos.filter(function (m) { return m.liquidado && isGasto(m); });
-    $('#saldoExplica').innerHTML = (liq.length ? 'Solo cuenta lo que falta saldar: no incluye ' + usd(sum(liq, enUSD)) + ' en ' + liq.length +
-      ' gastos ya liquidados (con “Marcar todo como liquidado”). El total gastado por cada uno está en “Gastos por persona”. ' : '') +
-      'Resultado pendiente ' + usd(s.resultado) + ' repartido entre ' +
-      s.filas.length + ' socios = ' + usd(s.parte) + ' c/u. <b>Saldo positivo</b>: le tienen que devolver; <b>negativo</b>: tiene que poner.';
+    // --- Gastos a devolver: lo que puso cada socio menos lo que ya le devolvieron
     var rows = s.filas.map(function (f) {
-      return '<tr><td>' + esc(f.nombre) + '</td><td class="n">' + usd(f.pagado) + '</td><td class="n hide-sm">' + usd(f.cobrado) +
-        '</td><td class="n devolucion">' + usd(f.devoluciones) + '</td><td class="n hide-sm">' + usd(f.parte) + '</td><td class="n ' + (f.saldo > -0.005 ? 'ingreso' : 'gasto') + '"><b>' + usd(f.saldo) + '</b></td></tr>';
+      var cls = f.pendiente > 0.005 ? 'gasto' : 'ingreso';
+      return '<tr><td>' + esc(f.nombre) + '</td><td class="n">' + usd(f.pagado) + '</td><td class="n devolucion">' + usd(f.devuelto) +
+        '</td><td class="n ' + cls + '"><b>' + usd(f.pendiente) + '</b>' +
+        (f.pendiente < -0.005 ? '<div class="muted" style="font-weight:400">se le devolvió de más</div>' : '') + '</td></tr>';
     });
-    if (s.caja.gastos || s.caja.ingresos || s.caja.devoluciones) {
-      rows.push('<tr class="muted"><td>' + CAJA + '</td><td class="n">' + usd(s.caja.gastos) + '</td><td class="n hide-sm">' + usd(s.caja.ingresos) +
-        '</td><td class="n devolucion">' + usd(s.caja.devoluciones) + '</td><td class="n hide-sm">—</td><td class="n ' + (s.caja.saldo >= 0 ? 'ingreso' : 'gasto') + '"><b>' + usd(s.caja.saldo) + '</b></td></tr>');
+    $('#tblSaldos').innerHTML = '<tr><th>Socio</th><th class="n">Pagó</th><th class="n">Le devolvieron</th><th class="n">Falta devolver</th></tr>' + rows.join('') +
+      '<tr><td><b>Total</b></td><td class="n"><b>' + usd(sum(s.filas, function (f) { return f.pagado; })) + '</b></td><td class="n devolucion"><b>' +
+      usd(sum(s.filas, function (f) { return f.devuelto; })) + '</b></td><td></td></tr>';
+    var aDevolver = s.filas.filter(function (f) { return f.pendiente > 0.005; });
+    $('#transferencias').innerHTML = aDevolver.length ? '<table>' + aDevolver.map(function (f) {
+      return '<tr><td>' + CAJA + ' → ' + esc(f.nombre) + '</td><td class="n"><b>' + usd(f.pendiente) + '</b></td>' +
+        '<td class="n w"><button class="btn ghost" style="padding:3px 10px" data-reg-de="' + CAJA + '" data-reg-a="' + esc(f.nombre) +
+        '" data-reg-monto="' + (Math.round(f.pendiente * 100) / 100) + '">Registrar devolución</button></td></tr>';
+    }).join('') + '</table>' : '<p class="muted">No hay gastos pendientes de devolver.</p>';
+    if (s.cajaGastos) {
+      $('#transferencias').innerHTML += '<p class="muted">Hay ' + usd(s.cajaGastos) + ' en gastos sin persona asignada: se toman como pagados por la ' + CAJA + ' y no se devuelven.</p>';
     }
-    $('#tblSaldos').innerHTML = '<tr><th>Socio</th><th class="n">Pagó</th><th class="n hide-sm">Cobró</th><th class="n">Devoluciones recibidas</th><th class="n hide-sm">Le toca</th><th class="n">Saldo</th></tr>' + rows.join('');
-    var tr = transferencias(s.filas.concat(s.caja.gastos || s.caja.ingresos || s.caja.devoluciones ? [{ nombre: CAJA, saldo: s.caja.saldo }] : []));
-    $('#transferencias').innerHTML = tr.length ? '<table>' + tr.map(function (t) {
-      return '<tr><td>' + esc(t.de) + ' → ' + esc(t.a) + '</td><td class="n"><b>' + usd(t.monto) + '</b></td>' +
-        '<td class="n w"><button class="btn ghost" style="padding:3px 10px" data-reg-de="' + esc(t.de) + '" data-reg-a="' + esc(t.a) +
-        '" data-reg-monto="' + (Math.round(t.monto * 100) / 100) + '">Registrar devolución</button></td></tr>';
-    }).join('') + '</table>' : '<p class="muted">Están a mano.</p>';
-    if (s.caja.gastos) {
-      $('#transferencias').innerHTML += '<p class="muted">Hay gastos sin persona asignada; se cuentan como pagados por la ' + CAJA + '.</p>';
-    }
+    // --- Ganancia (informativo): ingresos − gastos, repartido en partes iguales
+    $('#saldoExplica').innerHTML = 'Lo que cada socio pagó de su bolsillo y todavía no se le devolvió. ' +
+      'Aparte, la ganancia (ingresos − gastos) es de <b class="resultado">' + usd(s.resultado) + '</b>: ' + usd(s.parte) + ' para cada uno de los ' + s.filas.length + ' socios.';
 
     // por persona (todos los gastos)
     var porPersona = groupBy(G, function (m) { return sinAsignar(m.persona); });
