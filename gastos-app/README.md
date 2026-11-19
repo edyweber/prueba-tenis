@@ -36,6 +36,12 @@ consulta en la app; la planilla ya no se usa.
   `monto`, `persona`, `nota`, `liquidado`, `origen`, `creado` (ms).
 - `config`: `dolar`, `socios`, `personas`, `liquidadoHasta` (ms: lo creado antes queda liquidado).
 
+### Backup
+
+El botón **⬇ Backup** (arriba a la derecha) descarga un Excel (`/api/backup`, generado con exceljs) con:
+**Resumen** (totales, gastos a devolver, reparto de ganancia y caja común, con fórmulas `SUMIFS` sobre
+Movimientos), **Movimientos** (todos los campos, para reconstruir los datos), **Configuración** y **Léeme**.
+
 ### Quién puede usarla
 
 Cualquiera que tenga la URL y la contraseña, desde cualquier navegador, sin cuenta.

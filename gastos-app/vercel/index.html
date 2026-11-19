@@ -75,7 +75,7 @@
 <body>
 <header>
   <h1>Gastos y cuentas</h1>
-  <span class="muted"><span id="cotiz"></span> <button class="btn ghost" id="logout" style="padding:3px 10px;margin-left:8px">Salir</button></span>
+  <span class="muted"><span id="cotiz"></span> <button class="btn" id="backup" title="Descarga un Excel con todos los datos y los saldos">⬇ Backup</button> <button class="btn ghost" id="logout" style="padding:3px 10px;margin-left:8px">Salir</button></span>
 </header>
 <nav id="tabs" class="hidden">
   <button data-tab="resumen" class="on">Resumen</button>
@@ -364,6 +364,7 @@
     $('#login').classList.add('hidden');
     $('#tabs').classList.remove('hidden');
     $('#logout').classList.remove('hidden');
+    $('#backup').classList.remove('hidden');
     var aviso = !state.movimientos.length ? 'Todavía no hay movimientos. Cargá el primero en la pestaña “Cargar”.' :
       (!canWrite ? 'Tu acceso es solo de lectura: podés ver todo pero no cargar ni borrar. Pedile al dueño que te comparta la app como Colaborador.' : '');
     $('#aviso').textContent = aviso; $('#aviso').classList.toggle('hidden', !aviso);
@@ -609,7 +610,7 @@
 
   function showLogin(msg) {
     $('#loading').classList.add('hidden');
-    document.querySelectorAll('main > section, #aviso, #tabs, #logout').forEach(function (el) { el.classList.add('hidden'); });
+    document.querySelectorAll('main > section, #aviso, #tabs, #logout, #backup').forEach(function (el) { el.classList.add('hidden'); });
     $('#login').classList.remove('hidden');
     $('#loginError').textContent = msg || '';
     $('#formLogin').pass.focus();
@@ -622,6 +623,23 @@
     call('getData').then(function (data) { state = data; render(); e.target.reset(); })
       .catch(function (err) { var msg = String(err && err.message || err); if (/Contraseña/.test(msg)) savePass(''); $('#loginError').textContent = msg; })
       .finally(function () { btn.disabled = false; });
+  });
+  $('#backup').addEventListener('click', function () {
+    var btn = this;
+    btn.disabled = true; btn.textContent = 'Generando…';
+    fetch('/api/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pass: pass }) })
+      .then(function (r) {
+        if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || 'No se pudo generar el backup.'); });
+        var name = ((r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1] || 'gastos-backup.xlsx';
+        return r.blob().then(function (b) {
+          var url = URL.createObjectURL(b), a = document.createElement('a');
+          a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+          toast('Backup descargado: ' + name);
+        });
+      })
+      .catch(function (e) { toast('Error: ' + e.message); })
+      .finally(function () { btn.disabled = false; btn.textContent = '⬇ Backup'; });
   });
   $('#logout').addEventListener('click', function () { savePass(''); state = null; showLogin(''); });
 

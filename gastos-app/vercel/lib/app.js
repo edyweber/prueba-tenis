@@ -84,6 +84,16 @@ function migrar(state) {
   return true;
 }
 
+/** Estado completo para el backup (verifica la contraseña). */
+export async function datosParaBackup(pass) {
+  if (pass !== PASSWORD) { const e = new Error('Contraseña incorrecta.'); e.status = 401; throw e; }
+  const state = await load();
+  state.movimientos = state.movimientos || {};
+  state.config = state.config || {};
+  if (migrar(state)) await save(state);
+  return { state, vista: vista(state) };
+}
+
 export async function ejecutar({ pass, fn, args } = {}) {
   if (pass !== PASSWORD) { const e = new Error('Contraseña incorrecta.'); e.status = 401; throw e; }
   const accion = acciones[fn];
