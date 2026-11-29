@@ -541,7 +541,13 @@
     document.querySelectorAll('#tabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === t); });
     document.querySelectorAll('main > section').forEach(function (s) { s.classList.toggle('hidden', s.id !== 'tab-' + t); });
   }
-  $('#tabs').addEventListener('click', function (e) { if (e.target.dataset.tab) showTab(e.target.dataset.tab); });
+  /** Al entrar a "Cargar", todas las fechas arrancan en el día de hoy. */
+  function fechasDeHoy() { document.querySelectorAll('form[data-tipo] [name=fecha]').forEach(function (el) { el.value = today(); }); }
+  $('#tabs').addEventListener('click', function (e) {
+    if (!e.target.dataset.tab) return;
+    if (e.target.dataset.tab === 'cargar') fechasDeHoy();
+    showTab(e.target.dataset.tab);
+  });
 
   function busy(btn, p) {
     if (btn) btn.disabled = true;
@@ -561,7 +567,7 @@
       fd.forEach(function (v, k) { mov[k] = v; });
       mov.monto = Number(mov.monto);
       busy(form.querySelector('button'), call('addMovimiento', mov)).then(function () {
-        form.descripcion.value = ''; form.monto.value = ''; form.nota.value = '';
+        form.descripcion.value = ''; form.monto.value = ''; form.nota.value = ''; form.fecha.value = today();
         toast((mov.tipo === 'Gasto' ? 'Gasto guardado' : mov.tipo === 'Ingreso' ? 'Ingreso guardado' : mov.tipo === 'Reparto' ? 'Reparto registrado' : 'Devolución registrada') + ' ✓');
       }).catch(function () {});
     });
