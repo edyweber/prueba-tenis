@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edad y género por voz</title>
+<style>
+  :root {
+    --bg: #f6f6f3; --card: #ffffff; --ink: #1c1c1a; --muted: #6b6b66;
+    --line: #e2e2dc; --accent: #2f5bd3; --accent-ink: #fff;
+    --female: #c2417a; --male: #2f6fd3; --child: #d08a1e; --other: #6b6b66;
+    --err: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151514; --card: #1f1f1d; --ink: #ecece7; --muted: #9a9a93;
+      --line: #33332f; --accent: #7a9cff; --accent-ink: #111;
+      --female: #e57aa8; --male: #7aa6ff; --child: #f0b35a; --other: #9a9a93;
+      --err: #f2867e;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+            padding: 20px; margin-bottom: 20px; }
+  h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+       margin: 0 0 14px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+           padding: 9px 16px; border-radius: 8px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
+                   font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.rec { color: var(--err); border-color: var(--err); }
+  #drop { border: 2px dashed var(--line); border-radius: 10px; padding: 22px; text-align: center;
+          color: var(--muted); cursor: pointer; flex: 1 1 260px; }
+  #drop.over { border-color: var(--accent); color: var(--ink); }
+  audio { width: 100%; margin-top: 14px; }
+  #audioInfo { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .model { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; padding: 10px 0;
+           border-top: 1px solid var(--line); }
+  .model:first-of-type { border-top: 0; }
+  .model input { margin-top: 4px; }
+  .model .name { font-weight: 600; word-break: break-all; }
+  .model .meta { grid-column: 2; color: var(--muted); font-size: 13px; }
+  .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 99px;
+         border: 1px solid var(--line); margin-left: 6px; font-weight: 500; color: var(--muted); }
+  input[type=text] { font: inherit; flex: 1 1 260px; padding: 8px 10px; border-radius: 8px;
+                     border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  #results { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+  .res { border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .res .mname { font-size: 13px; font-weight: 600; word-break: break-all; margin-bottom: 10px; }
+  .res .age { font-size: 34px; font-weight: 700; line-height: 1; }
+  .res .age small { font-size: 14px; font-weight: 500; color: var(--muted); }
+  .res .top { font-size: 20px; font-weight: 600; margin: 8px 0 10px; }
+  .bar { display: grid; grid-template-columns: 70px 1fr 48px; gap: 8px; align-items: center;
+         font-size: 13px; margin: 4px 0; }
+  .bar .track { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+  .bar .fill { height: 100%; border-radius: 4px; }
+  .bar .pct { text-align: right; font-variant-numeric: tabular-nums; }
+  .res .time { color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .res.error { border-color: var(--err); color: var(--err); font-size: 13px; }
+  .spinner { color: var(--muted); font-size: 13px; }
+  .empty { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Edad y género por voz</h1>
+  <p class="sub">Probá modelos de Hugging Face sobre un audio: subí un archivo o grabá con el micrófono.</p>
+
+  <section>
+    <h2>1 · Audio</h2>
+    <div class="row">
+      <label id="drop">Arrastrá un archivo de audio acá o hacé clic para elegirlo
+        <input id="file" type="file" accept="audio/*,video/*" hidden>
+      </label>
+      <button id="recBtn">● Grabar</button>
+    </div>
+    <audio id="player" controls hidden></audio>
+    <div id="audioInfo"></div>
+  </section>
+
+  <section>
+    <h2>2 · Modelos</h2>
+    <div id="modelList"><span class="empty">Cargando…</span></div>
+    <div class="row" style="margin-top:12px">
+      <input id="customId" type="text" placeholder="Otro modelo de HF (audio-classification), ej. usuario/modelo">
+      <button id="addCustom">Agregar</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>3 · Resultados</h2>
+    <div class="row" style="margin-bottom:16px">
+      <button id="runBtn" class="primary" disabled>Analizar</button>
+      <span id="runHint" class="spinner">Primero cargá un audio.</span>
+    </div>
+    <div id="results"><span class="empty">Todavía no hay resultados.</span></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const TARGET_SR = 16000;
+let wavBlob = null;
+
+// ---------- Modelos ----------
+async function loadModels() {
+  const res = await fetch('/api/models');
+  const list = await res.json();
+  $('modelList').innerHTML = '';
+  list.forEach((m, i) => addModelRow(m, i < 2));
+}
+
+function addModelRow(m, checked) {
+  const div = document.createElement('label');
+  div.className = 'model';
+  div.innerHTML = `
+    <input type="checkbox" value="${m.id}" ${checked ? 'checked' : ''}>
+    <div class="name"><a href="https://huggingface.co/${m.id}" target="_blank" rel="noopener"
+        style="color:inherit">${m.id}</a><span class="tag">${m.task}</span>${m.size ? `<span class="tag">${m.size}</span>` : ''}</div>
+    <div class="meta">${m.description}</div>`;
+  $('modelList').appendChild(div);
+}
+
+$('addCustom').onclick = () => {
+  const id = $('customId').value.trim();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(id)) { alert('Formato esperado: usuario/modelo'); return; }
+  addModelRow({ id, task: '?', description: 'Modelo personalizado (pipeline audio-classification)' }, true);
+  $('customId').value = '';
+};
+
+// ---------- Audio: decodificar y pasar a WAV mono 16 kHz ----------
+async function toWav16k(arrayBuffer) {
+  const ctx = new AudioContext();
+  const decoded = await ctx.decodeAudioData(arrayBuffer);
+  ctx.close();
+  const length = Math.ceil(decoded.duration * TARGET_SR);
+  const off = new OfflineAudioContext(1, length, TARGET_SR);
+  const src = off.createBufferSource();
+  src.buffer = decoded;
+  src.connect(off.destination);
+  src.start();
+  const rendered = await off.startRendering();
+  return { blob: encodeWav(rendered.getChannelData(0), TARGET_SR), duration: decoded.duration };
+}
+
+function encodeWav(samples, sr) {
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const v = new DataView(buf);
+  const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); w(8, 'WAVE');
+  w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+async function setAudio(blobOrFile, label) {
+  $('audioInfo').textContent = 'Procesando audio…';
+  try {
+    const { blob, duration } = await toWav16k(await blobOrFile.arrayBuffer());
+    wavBlob = blob;
+    $('player').src = URL.createObjectURL(blobOrFile);
+    $('player').hidden = false;
+    $('audioInfo').textContent = `${label} · ${duration.toFixed(1)} s` +
+      (duration > 60 ? ' (se analizan los primeros 60 s)' : '');
+    $('runBtn').disabled = false;
+    $('runHint').textContent = '';
+  } catch (e) {
+    wavBlob = null;
+    $('runBtn').disabled = true;
+    $('audioInfo').textContent = 'No se pudo decodificar el audio: ' + e.message;
+  }
+}
+
+const drop = $('drop');
+$('file').onchange = (e) => e.target.files[0] && setAudio(e.target.files[0], e.target.files[0].name);
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = (e) => {
+  e.preventDefault(); drop.classList.remove('over');
+  const f = e.dataTransfer.files[0]; if (f) setAudio(f, f.name);
+};
+
+// ---------- Grabación ----------
+let recorder = null;
+$('recBtn').onclick = async () => {
+  if (recorder && recorder.state === 'recording') { recorder.stop(); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { alert('No se pudo acceder al micrófono: ' + e.message); return; }
+  const chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (e) => chunks.push(e.data);
+  recorder.onstop = () => {
+    stream.getTracks().forEach((t) => t.stop());
+    $('recBtn').textContent = '● Grabar'; $('recBtn').classList.remove('rec');
+    setAudio(new Blob(chunks, { type: recorder.mimeType }), 'Grabación');
+  };
+  recorder.start();
+  $('recBtn').textContent = '■ Detener'; $('recBtn').classList.add('rec');
+};
+
+// ---------- Análisis ----------
+const LABEL_ES = { female: 'Mujer', male: 'Hombre', child: 'Niño/a' };
+const colorFor = (l) => {
+  const k = l.toLowerCase();
+  if (k.startsWith('f') || k.includes('woman') || k.includes('mujer')) return 'var(--female)';
+  if (k.startsWith('m') || k.includes('man') || k.includes('hombre')) return 'var(--male)';
+  if (k.includes('child') || k.includes('kid')) return 'var(--child)';
+  return 'var(--other)';
+};
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function renderResult(card, r) {
+  const top = r.labels[0];
+  const bars = r.labels.map((l) => `
+    <div class="bar"><span>${esc(LABEL_ES[l.label] || l.label)}</span>
+      <div class="track"><div class="fill" style="width:${(l.score * 100).toFixed(1)}%;background:${colorFor(l.label)}"></div></div>
+      <span class="pct">${(l.score * 100).toFixed(1)}%</span></div>`).join('');
+  card.innerHTML = `
+    <div class="mname">${esc(r.model)}</div>
+    ${r.age != null ? `<div class="age">${Math.round(r.age)} <small>años (est.)</small></div>` : ''}
+    ${top ? `<div class="top">${esc(LABEL_ES[top.label] || top.label)}</div>` : ''}
+    ${bars}
+    <div class="time">Inferencia ${r.inference_seconds}s${r.load_seconds > 0.5 ? ` · carga del modelo ${r.load_seconds}s` : ''}</div>`;
+}
+
+$('runBtn').onclick = async () => {
+  const ids = [...document.querySelectorAll('#modelList input:checked')].map((i) => i.value);
+  if (!ids.length) { alert('Elegí al menos un modelo.'); return; }
+  $('runBtn').disabled = true;
+  $('results').innerHTML = '';
+  const cards = ids.map((id) => {
+    const c = document.createElement('div');
+    c.className = 'res';
+    c.innerHTML = `<div class="mname">${esc(id)}</div><div class="spinner">En cola…</div>`;
+    $('results').appendChild(c);
+    return c;
+  });
+  // De a uno: la primera vez cada modelo se descarga de HF y puede tardar.
+  for (let i = 0; i < ids.length; i++) {
+    cards[i].querySelector('.spinner').textContent = 'Analizando (la 1ª vez descarga el modelo)…';
+    const fd = new FormData();
+    fd.append('file', wavBlob, 'audio.wav');
+    fd.append('model_id', ids[i]);
+    try {
+      const res = await fetch('/api/predict', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || res.statusText);
+      renderResult(cards[i], data);
+    } catch (e) {
+      cards[i].classList.add('error');
+      cards[i].innerHTML = `<div class="mname">${esc(ids[i])}</div>Error: ${esc(e.message)}`;
+    }
+  }
+  $('runBtn').disabled = false;
+};
+
+loadModels();
+</script>
+</body>
+</html>
