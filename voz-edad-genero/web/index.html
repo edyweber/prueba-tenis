@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edad y género por voz</title>
+<style>
+  :root {
+    --bg: #f6f6f3; --card: #ffffff; --ink: #1c1c1a; --muted: #6b6b66;
+    --line: #e2e2dc; --accent: #2f5bd3; --accent-ink: #fff;
+    --female: #c2417a; --male: #2f6fd3; --child: #d08a1e; --other: #6b6b66;
+    --err: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151514; --card: #1f1f1d; --ink: #ecece7; --muted: #9a9a93;
+      --line: #33332f; --accent: #7a9cff; --accent-ink: #111;
+      --female: #e57aa8; --male: #7aa6ff; --child: #f0b35a; --other: #9a9a93;
+      --err: #f2867e;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+            padding: 20px; margin-bottom: 20px; }
+  h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+       margin: 0 0 14px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+           padding: 9px 16px; border-radius: 8px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
+                   font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.rec { color: var(--err); border-color: var(--err); }
+  #drop { border: 2px dashed var(--line); border-radius: 10px; padding: 22px; text-align: center;
+          color: var(--muted); cursor: pointer; flex: 1 1 260px; }
+  #drop.over { border-color: var(--accent); color: var(--ink); }
+  audio { width: 100%; margin-top: 14px; }
+  #audioInfo { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .model { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; padding: 10px 0;
+           border-top: 1px solid var(--line); }
+  .model:first-of-type { border-top: 0; }
+  .model input { margin-top: 4px; }
+  .model .name { font-weight: 600; word-break: break-all; }
+  .model .meta { grid-column: 2; color: var(--muted); font-size: 13px; }
+  .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 99px;
+         border: 1px solid var(--line); margin-left: 6px; font-weight: 500; color: var(--muted); }
+  input[type=text] { font: inherit; flex: 1 1 260px; padding: 8px 10px; border-radius: 8px;
+                     border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  #results { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+  .res { border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .res .mname { font-size: 13px; font-weight: 600; word-break: break-all; margin-bottom: 10px; }
+  .res .age { font-size: 34px; font-weight: 700; line-height: 1; }
+  .res .age small { font-size: 14px; font-weight: 500; color: var(--muted); }
+  .res .top { font-size: 20px; font-weight: 600; margin: 8px 0 10px; }
+  .bar { display: grid; grid-template-columns: 70px 1fr 48px; gap: 8px; align-items: center;
+         font-size: 13px; margin: 4px 0; }
+  .bar .track { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+  .bar .fill { height: 100%; border-radius: 4px; }
+  .bar .pct { text-align: right; font-variant-numeric: tabular-nums; }
+  .res .time { color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .res.error { border-color: var(--err); color: var(--err); font-size: 13px; }
+  .spinner { color: var(--muted); font-size: 13px; }
+  .empty { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Edad y género por voz</h1>
+  <p class="sub">Probá modelos de Hugging Face sobre un audio: subí un archivo o grabá con el micrófono. Todo corre en tu navegador: el audio no sale de tu computadora.</p>
+
+  <section>
+    <h2>1 · Audio</h2>
+    <div class="row">
+      <label id="drop">Arrastrá un archivo de audio acá o hacé clic para elegirlo
+        <input id="file" type="file" accept="audio/*,video/*" hidden>
+      </label>
+      <button id="recBtn">● Grabar</button>
+    </div>
+    <audio id="player" controls hidden></audio>
+    <div id="audioInfo"></div>
+  </section>
+
+  <section>
+    <h2>2 · Modelos</h2>
+    <div id="modelList"><span class="empty">Cargando…</span></div>
+  </section>
+
+  <section>
+    <h2>3 · Resultados</h2>
+    <div class="row" style="margin-bottom:16px">
+      <button id="runBtn" class="primary" disabled>Analizar</button>
+      <span id="runHint" class="spinner">Primero cargá un audio.</span>
+    </div>
+    <div id="results"><span class="empty">Todavía no hay resultados.</span></div>
+  </section>
+<p style="color:var(--muted);font-size:13px;text-align:center;margin-top:-8px">
+  La primera vez cada modelo se descarga (entre 90 y 320 MB) y queda guardado en el navegador.
+  Los modelos de audEERING tienen licencia CC BY-NC-SA 4.0 (uso no comercial).
+</p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+<script>
+ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
+const $ = (id) => document.getElementById(id);
+const TARGET_SR = 16000;
+const MAX_SECONDS = 20;
+let audio16k = null; // Float32Array mono 16 kHz
+
+const MODELS = [
+  { repo: 'pirisman-weber/wav2vec2-large-robust-6-ft-age-gender-onnx', name: 'audeering/wav2vec2-large-robust-6-ft-age-gender',
+    kind: 'audeering', task: 'edad+género', size: '91 MB', on: true,
+    description: 'audEERING, wav2vec2 de 6 capas. Edad en años + mujer/hombre/niño. El más rápido.' },
+  { repo: 'pirisman-weber/wav2vec2-large-robust-24-ft-age-gender-onnx', name: 'audeering/wav2vec2-large-robust-24-ft-age-gender',
+    kind: 'audeering', task: 'edad+género', size: '320 MB', on: false,
+    description: 'audEERING, wav2vec2 de 24 capas. Edad en años + mujer/hombre/niño. Más preciso pero más lento.' },
+  { repo: 'prithivMLmods/Common-Voice-Gender-Detection-ONNX', name: 'prithivMLmods/Common-Voice-Gender-Detection',
+    kind: 'logits', labels: ['female', 'male'], task: 'género', size: '95 MB', on: true,
+    description: 'wav2vec2 entrenado en Common Voice. Clasifica mujer/hombre.' },
+  { repo: 'Xenova/wav2vec2-large-xlsr-53-gender-recognition-librispeech', name: 'alefiury/wav2vec2-large-xlsr-53-gender-recognition-librispeech',
+    kind: 'logits', labels: ['female', 'male'], task: 'género', size: '318 MB', on: false,
+    description: 'wav2vec2 XLSR-53 entrenado en LibriSpeech. Clasifica mujer/hombre.' },
+];
+
+// ---------- Lista de modelos ----------
+$('modelList').innerHTML = '';
+MODELS.forEach((m, i) => {
+  const div = document.createElement('label');
+  div.className = 'model';
+  div.innerHTML = `
+    <input type="checkbox" value="${i}" ${m.on ? 'checked' : ''}>
+    <div class="name"><a href="https://huggingface.co/${m.name}" target="_blank" rel="noopener"
+        style="color:inherit">${m.name}</a><span class="tag">${m.task}</span><span class="tag">${m.size}</span></div>
+    <div class="meta">${m.description}</div>`;
+  $('modelList').appendChild(div);
+});
+
+// ---------- Audio ----------
+async function decode16k(arrayBuffer) {
+  const ctx = new AudioContext();
+  const decoded = await ctx.decodeAudioData(arrayBuffer);
+  ctx.close();
+  const secs = Math.min(decoded.duration, MAX_SECONDS);
+  const off = new OfflineAudioContext(1, Math.ceil(secs * TARGET_SR), TARGET_SR);
+  const src = off.createBufferSource();
+  src.buffer = decoded; src.connect(off.destination); src.start();
+  const rendered = await off.startRendering();
+  return { samples: rendered.getChannelData(0), duration: decoded.duration };
+}
+
+async function setAudio(blobOrFile, label) {
+  $('audioInfo').textContent = 'Procesando audio…';
+  try {
+    const { samples, duration } = await decode16k(await blobOrFile.arrayBuffer());
+    if (samples.length < TARGET_SR / 2) throw new Error('el audio es demasiado corto (mínimo 0,5 s)');
+    audio16k = samples;
+    $('player').src = URL.createObjectURL(blobOrFile);
+    $('player').hidden = false;
+    $('audioInfo').textContent = `${label} · ${duration.toFixed(1)} s` +
+      (duration > MAX_SECONDS ? ` (se analizan los primeros ${MAX_SECONDS} s)` : '');
+    $('runBtn').disabled = false;
+    $('runHint').textContent = '';
+  } catch (e) {
+    audio16k = null;
+    $('runBtn').disabled = true;
+    $('audioInfo').textContent = 'No se pudo usar el audio: ' + e.message;
+  }
+}
+
+const drop = $('drop');
+$('file').onchange = (e) => e.target.files[0] && setAudio(e.target.files[0], e.target.files[0].name);
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = (e) => {
+  e.preventDefault(); drop.classList.remove('over');
+  const f = e.dataTransfer.files[0]; if (f) setAudio(f, f.name);
+};
+
+let recorder = null;
+$('recBtn').onclick = async () => {
+  if (recorder && recorder.state === 'recording') { recorder.stop(); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { alert('No se pudo acceder al micrófono: ' + e.message); return; }
+  const chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (e) => chunks.push(e.data);
+  recorder.onstop = () => {
+    stream.getTracks().forEach((t) => t.stop());
+    $('recBtn').textContent = '● Grabar'; $('recBtn').classList.remove('rec');
+    setAudio(new Blob(chunks, { type: recorder.mimeType }), 'Grabación');
+  };
+  recorder.start();
+  $('recBtn').textContent = '■ Detener'; $('recBtn').classList.add('rec');
+};
+
+// ---------- Modelos: descarga con progreso + caché del navegador ----------
+const sessions = {};
+async function fetchModel(url, onProgress) {
+  let cache = null;
+  try { cache = await caches.open('modelos-voz-v1'); const hit = await cache.match(url); if (hit) return new Uint8Array(await hit.arrayBuffer()); }
+  catch (e) { cache = null; }
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`no se pudo descargar el modelo (HTTP ${res.status})`);
+  const total = +res.headers.get('content-length') || 0;
+  const reader = res.body.getReader();
+  const parts = []; let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); got += value.length;
+    onProgress(total ? `Descargando modelo… ${Math.round(got / total * 100)}%` : `Descargando modelo… ${Math.round(got / 1e6)} MB`);
+  }
+  const buf = new Uint8Array(got); let off = 0;
+  for (const p of parts) { buf.set(p, off); off += p.length; }
+  try { if (cache) await cache.put(url, new Response(buf)); } catch (e) { /* sin espacio: no se guarda */ }
+  return buf;
+}
+
+async function getSession(m, onProgress) {
+  if (sessions[m.repo]) return sessions[m.repo];
+  const url = `https://huggingface.co/${m.repo}/resolve/main/onnx/model_quantized.onnx`;
+  const bytes = await fetchModel(url, onProgress);
+  onProgress('Preparando modelo…');
+  await new Promise((r) => setTimeout(r, 30));
+  sessions[m.repo] = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
+  return sessions[m.repo];
+}
+
+function normalize(x) {
+  let mean = 0; for (const v of x) mean += v; mean /= x.length;
+  let vr = 0; for (const v of x) vr += (v - mean) ** 2; vr /= x.length;
+  const sd = Math.sqrt(vr + 1e-7);
+  const out = new Float32Array(x.length);
+  for (let i = 0; i < x.length; i++) out[i] = (x[i] - mean) / sd;
+  return out;
+}
+const softmax = (a) => { const mx = Math.max(...a); const e = a.map((v) => Math.exp(v - mx)); const s = e.reduce((p, c) => p + c, 0); return e.map((v) => v / s); };
+
+async function predict(m, onProgress) {
+  const t0 = performance.now();
+  const session = await getSession(m, onProgress);
+  const t1 = performance.now();
+  onProgress('Analizando…');
+  await new Promise((r) => setTimeout(r, 30));
+  const input = new ort.Tensor('float32', normalize(audio16k), [1, audio16k.length]);
+  const out = await session.run({ input_values: input });
+  let age = null, probs, labels;
+  if (m.kind === 'audeering') {
+    age = Math.min(Math.max(out.age.data[0], 0), 1) * 100;
+    probs = Array.from(out.gender.data); labels = ['female', 'male', 'child'];
+  } else {
+    probs = softmax(Array.from(out.logits.data)); labels = m.labels;
+  }
+  const ranked = labels.map((l, i) => ({ label: l, score: probs[i] })).sort((a, b) => b.score - a.score);
+  return { model: m.name, age, labels: ranked, load_seconds: ((t1 - t0) / 1000).toFixed(1), inference_seconds: ((performance.now() - t1) / 1000).toFixed(1) };
+}
+
+// ---------- Resultados ----------
+const LABEL_ES = { female: 'Mujer', male: 'Hombre', child: 'Niño/a' };
+const COLORS = { female: 'var(--female)', male: 'var(--male)', child: 'var(--child)' };
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function renderResult(card, r) {
+  const top = r.labels[0];
+  const bars = r.labels.map((l) => `
+    <div class="bar"><span>${LABEL_ES[l.label]}</span>
+      <div class="track"><div class="fill" style="width:${(l.score * 100).toFixed(1)}%;background:${COLORS[l.label]}"></div></div>
+      <span class="pct">${(l.score * 100).toFixed(1)}%</span></div>`).join('');
+  card.innerHTML = `
+    <div class="mname">${esc(r.model)}</div>
+    ${r.age != null ? `<div class="age">${Math.round(r.age)} <small>años (est.)</small></div>` : ''}
+    <div class="top">${LABEL_ES[top.label]}</div>
+    ${bars}
+    <div class="time">Análisis ${r.inference_seconds}s${r.load_seconds > 0.5 ? ` · carga del modelo ${r.load_seconds}s` : ''}</div>`;
+}
+
+$('runBtn').onclick = async () => {
+  const chosen = [...document.querySelectorAll('#modelList input:checked')].map((i) => MODELS[+i.value]);
+  if (!chosen.length) { alert('Elegí al menos un modelo.'); return; }
+  $('runBtn').disabled = true;
+  $('results').innerHTML = '';
+  const cards = chosen.map((m) => {
+    const c = document.createElement('div');
+    c.className = 'res';
+    c.innerHTML = `<div class="mname">${esc(m.name)}</div><div class="spinner">En cola…</div>`;
+    $('results').appendChild(c);
+    return c;
+  });
+  for (let i = 0; i < chosen.length; i++) {
+    const sp = cards[i].querySelector('.spinner');
+    try {
+      renderResult(cards[i], await predict(chosen[i], (t) => { sp.textContent = t; }));
+    } catch (e) {
+      cards[i].classList.add('error');
+      cards[i].innerHTML = `<div class="mname">${esc(chosen[i].name)}</div>Error: ${esc(e.message || e)}`;
+    }
+  }
+  $('runBtn').disabled = false;
+};
+</script>
+</body>
+</html>

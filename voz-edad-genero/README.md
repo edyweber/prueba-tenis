@@ -45,3 +45,12 @@ el pipeline `audio-classification`. Para dejarlo fijo, sumalo a `MODELS` en `mod
 - `models.py` carga cada modelo una sola vez y lo guarda en memoria.
   Los modelos de audEERING tienen dos cabezas (edad y género), así que se cargan con una
   clase propia copiada de su model card; el resto usa `pipeline("audio-classification")`.
+
+## Versión publicada (sin instalar nada)
+
+https://huggingface.co/spaces/pirisman-weber/edad-genero-voz
+
+Es `web/index.html`: una página estática que corre los modelos en el navegador con
+onnxruntime-web (versiones ONNX int8). Los modelos de audEERING se convirtieron a ONNX y están en
+`pirisman-weber/wav2vec2-large-robust-{6,24}-ft-age-gender-onnx`.
+Para actualizarla, subí `web/index.html` como `index.html` al Space.
