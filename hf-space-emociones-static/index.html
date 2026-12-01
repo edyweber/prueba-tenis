@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Micro-expresiones en vivo</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main>
+    <header>
+      <h1>😐 Micro-expresiones faciales en tiempo real</h1>
+      <p class="sub">
+        Modelo ViT <a href="https://huggingface.co/LaurenGurgiolo/vit-micro-facial-expressions" target="_blank" rel="noopener">LaurenGurgiolo/vit-micro-facial-expressions</a>
+        corriendo <strong>en tu navegador</strong>: el video no sale de tu dispositivo.
+      </p>
+    </header>
+
+    <section class="controls">
+      <button id="toggle" class="primary" disabled>Cargando…</button>
+      <label>Precisión
+        <select id="dtype">
+          <option value="q8" selected>Rápida · int8 (87 MB)</option>
+          <option value="fp32">Completa · fp32 (343 MB)</option>
+        </select>
+      </label>
+      <label>Rostros
+        <select id="maxFaces">
+          <option>1</option><option>2</option><option selected>3</option><option>5</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="mirror" checked /> Espejar</label>
+    </section>
+
+    <div id="status" class="status">Preparando…</div>
+    <div class="progress" id="progressWrap" hidden><div id="progress"></div></div>
+
+    <section class="layout">
+      <div class="stage" id="stage">
+        <video id="video" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div class="placeholder" id="placeholder">Tocá <b>Iniciar cámara</b> para empezar</div>
+      </div>
+      <aside class="panel">
+        <h2>Rostro principal</h2>
+        <div id="top" class="top">—</div>
+        <ul id="bars" class="bars"></ul>
+        <p id="perf" class="perf"></p>
+      </aside>
+    </section>
+
+    <footer>
+      ⚠️ Demo con fines de prueba. El reconocimiento de emociones es subjetivo y el modelo puede fallar
+      con poca luz, poses extremas o rostros tapados. Detección de rostros: MediaPipe BlazeFace.
+      Inferencia: transformers.js (ONNX Runtime Web).
+    </footer>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
