@@ -1,0 +1,9 @@
+gradio>=5.0,<6
+opencv-python-headless<5  # OpenCV 5 quitó los Haar cascades
+numpy
+pillow
+huggingface_hub
+torch
+transformers
+# Descomentar si subís emotion_model_finetuned224.h5 (el modelo VGG16 original):
+# tensorflow-cpu
