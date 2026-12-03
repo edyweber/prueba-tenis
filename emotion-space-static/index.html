@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emociones en vivo</title>
+<style>
+  :root {
+    --bg: #f6f6f8; --panel: #ffffff; --text: #1b1b22; --muted: #6b6b78; --border: #e3e3ea;
+    --accent: #5b5bd6; --track: #ececf2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #111116; --panel: #1b1b22; --text: #ececf2; --muted: #9a9aa8; --border: #2c2c36;
+      --accent: #8b8bf0; --track: #2a2a33;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #111116; --panel: #1b1b22; --text: #ececf2; --muted: #9a9aa8; --border: #2c2c36;
+    --accent: #8b8bf0; --track: #2a2a33;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+  .stage { position: relative; aspect-ratio: 4 / 3; background: #000; border-radius: 10px; overflow: hidden;
+           display: grid; place-items: center; }
+  canvas#view { width: 100%; height: 100%; object-fit: contain; display: block; }
+  video { display: none; }
+  .overlay { position: absolute; inset: 0; display: grid; place-items: center; text-align: center;
+             color: #fff; background: rgba(0,0,0,.55); padding: 16px; }
+  .overlay[hidden] { display: none; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 999px; padding: 10px 22px;
+           background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .status { margin-top: 10px; color: var(--muted); font-size: .9rem; min-height: 1.5em; }
+  h2 { font-size: 1rem; margin: 0 0 12px; }
+  .row { display: grid; grid-template-columns: 90px 1fr 46px; align-items: center; gap: 8px; margin: 7px 0; }
+  .bar { height: 10px; background: var(--track); border-radius: 99px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; border-radius: 99px; transition: width .2s; }
+  .pct { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .top { font-size: 2rem; font-weight: 700; margin: 0 0 14px; min-height: 1.5em; }
+  .meter { position: relative; height: 12px; border-radius: 99px; margin: 8px 0 4px;
+           background: linear-gradient(90deg, #e5484d, #9a9aa8 50%, #30a46c); }
+  .meter > b { position: absolute; top: -4px; width: 4px; height: 20px; border-radius: 2px;
+               background: var(--text); left: 50%; transform: translateX(-50%); transition: left .2s; }
+  .scale { display: flex; justify-content: space-between; color: var(--muted); font-size: .8rem; }
+  .foot { color: var(--muted); font-size: .85rem; margin-top: 20px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎭 Reconocimiento de emociones en tiempo real</h1>
+  <p class="sub">El modelo corre en tu navegador: el video no sale de tu computadora.</p>
+
+  <div class="grid">
+    <section class="card">
+      <div class="stage">
+        <canvas id="view" width="640" height="480"></canvas>
+        <div class="overlay" id="overlay">
+          <div>
+            <p id="overlayMsg">Primero se descarga el modelo (~90 MB, solo la primera vez).</p>
+            <button id="start">Activar cámara</button>
+          </div>
+        </div>
+      </div>
+      <div class="status" id="status"></div>
+      <video id="video" playsinline muted></video>
+    </section>
+
+    <section class="card">
+      <h2>Cara principal</h2>
+      <p class="top" id="top">—</p>
+      <div id="bars"></div>
+      <h2 style="margin-top:20px">Nivel de positividad <span id="posVal" class="pct"></span></h2>
+      <div class="meter"><b id="posMark"></b></div>
+      <div class="scale"><span>negativo</span><span>neutral</span><span>positivo</span></div>
+    </section>
+  </div>
+
+  <p class="foot">
+    Modelo: <a href="https://huggingface.co/trpakov/vit-face-expression" target="_blank">trpakov/vit-face-expression</a>
+    (ViT, cuantizado a int8) · Detección de caras: MediaPipe BlazeFace.<br>
+    Se usa en lugar de <a href="https://huggingface.co/migdady85/EmotionRecognition" target="_blank">migdady85/EmotionRecognition</a>,
+    que no publica sus pesos; ambos reconocen las mismas 7 emociones.
+  </p>
+</main>
+
+<script type="module">
+import { pipeline, env, RawImage } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js";
+import { FilesetResolver, FaceDetector } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const LABELS = ["Angry", "Disgust", "Fear", "Happy", "Neutral", "Sad", "Surprise"];
+const ES = { Angry: "Enojo", Disgust: "Asco", Fear: "Miedo", Happy: "Alegría",
+             Neutral: "Neutral", Sad: "Tristeza", Surprise: "Sorpresa" };
+const COLORS = { Angry: "#e5484d", Disgust: "#7fa82a", Fear: "#8e4ec6", Happy: "#f5b70a",
+                 Neutral: "#9a9aa8", Sad: "#3e7ee6", Surprise: "#f76b15" };
+const POSITIVITY = { Angry: -1, Disgust: -0.8, Fear: -0.8, Happy: 1, Neutral: 0, Sad: -0.7, Surprise: 0.4 };
+const MAX_FACES = 3;
+
+const $ = (id) => document.getElementById(id);
+const video = $("video"), view = $("view"), ctx = view.getContext("2d");
+const status = (t) => ($("status").textContent = t);
+
+// barras
+$("bars").innerHTML = LABELS.map((l) =>
+  `<div class="row"><span>${ES[l]}</span><div class="bar"><i id="b-${l}" style="background:${COLORS[l]}"></i></div><span class="pct" id="p-${l}">0%</span></div>`
+).join("");
+
+let classifier, detector;
+let faces = [];          // [{box, probs}]
+let smoothed = null;     // probabilidades suavizadas de la cara principal
+let busy = false, inferMs = 0;
+
+async function loadModels() {
+  env.allowRemoteModels = false;
+  env.allowLocalModels = true;
+  env.localModelPath = new URL("./", location.href).href;
+  env.backends.onnx.wasm.proxy = true;  // inferencia en un Web Worker: el video no se congela
+  status("Cargando detector de caras…");
+  const fileset = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  detector = await FaceDetector.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: "blaze_face_short_range.tflite" },
+    runningMode: "VIDEO", minDetectionConfidence: 0.5,
+  });
+  status("Descargando modelo de emociones…");
+  classifier = await pipeline("image-classification", "model", {
+    dtype: "q8", device: "wasm",
+    progress_callback: (p) => {
+      if (p.status === "progress" && p.file?.endsWith(".onnx"))
+        status(`Descargando modelo de emociones… ${Math.round(p.progress)}%`);
+    },
+  });
+}
+
+$("start").onclick = async () => {
+  $("start").disabled = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: "user" }, audio: false });
+    video.srcObject = stream;
+    await video.play();
+    if (!classifier) await loadModels();
+    $("overlay").hidden = true;
+    status("Listo");
+    requestAnimationFrame(loop);
+  } catch (e) {
+    console.error(e);
+    $("overlayMsg").textContent = "No se pudo iniciar: " + (e.message || e);
+    $("start").disabled = false;
+  }
+};
+
+function cropFace(b) {
+  const m = 0.15 * b.width;
+  const x = Math.max(0, b.originX - m), y = Math.max(0, b.originY - m);
+  const w = Math.min(video.videoWidth - x, b.width + 2 * m), h = Math.min(video.videoHeight - y, b.height + 2 * m);
+  const c = document.createElement("canvas");
+  c.width = 224; c.height = 224;
+  c.getContext("2d").drawImage(video, x, y, w, h, 0, 0, 224, 224);
+  return { crop: RawImage.fromCanvas(c), box: { x, y, w, h } };
+}
+
+async function classify(dets) {
+  busy = true;
+  const t0 = performance.now();
+  try {
+    const items = dets.map((d) => cropFace(d.boundingBox));
+    let out = await classifier(items.map((i) => i.crop), { top_k: 7 });
+    if (!Array.isArray(out[0])) out = [out];  // una sola imagen -> lista plana
+    faces = items.map((it, i) => {
+      const probs = {};
+      for (const { label, score } of out[i]) probs[label[0].toUpperCase() + label.slice(1)] = score;
+      return { box: it.box, probs };
+    });
+    const main = faces[0].probs;
+    smoothed = smoothed
+      ? Object.fromEntries(LABELS.map((l) => [l, 0.6 * main[l] + 0.4 * smoothed[l]]))
+      : main;
+    faces[0].probs = smoothed;
+    updatePanel(smoothed);
+  } catch (e) { console.error(e); }
+  inferMs = performance.now() - t0;
+  busy = false;
+}
+
+function updatePanel(p) {
+  const top = LABELS.reduce((a, b) => (p[a] > p[b] ? a : b));
+  $("top").textContent = ES[top];
+  $("top").style.color = COLORS[top];
+  for (const l of LABELS) {
+    $("b-" + l).style.width = (p[l] * 100).toFixed(1) + "%";
+    $("p-" + l).textContent = Math.round(p[l] * 100) + "%";
+  }
+  const pos = LABELS.reduce((s, l) => s + POSITIVITY[l] * p[l], 0);
+  $("posMark").style.left = ((pos + 1) / 2 * 100).toFixed(1) + "%";
+  $("posVal").textContent = (pos >= 0 ? "+" : "") + pos.toFixed(2);
+}
+
+let lastTs = -1, frames = 0, fpsT = performance.now(), fps = 0;
+function loop() {
+  const W = video.videoWidth, H = video.videoHeight;
+  if (W && view.width !== W) { view.width = W; view.height = H; }
+  const ts = performance.now();
+  if (W && ts > lastTs) {
+    lastTs = ts;
+    const dets = detector.detectForVideo(video, ts).detections
+      .sort((a, b) => b.boundingBox.width * b.boundingBox.height - a.boundingBox.width * a.boundingBox.height)
+      .slice(0, MAX_FACES);
+    if (dets.length === 0) { faces = []; smoothed = null; $("top").textContent = "Sin cara"; $("top").style.color = ""; }
+    else if (!busy) classify(dets);
+
+    // video en espejo
+    ctx.save(); ctx.translate(W, 0); ctx.scale(-1, 1); ctx.drawImage(video, 0, 0, W, H); ctx.restore();
+    for (const f of faces) drawBox(f, W);
+
+    frames++;
+    if (ts - fpsT > 1000) { fps = frames * 1000 / (ts - fpsT); frames = 0; fpsT = ts; }
+    status(`${faces.length} cara(s) · ${fps.toFixed(0)} fps video · ${inferMs.toFixed(0)} ms por inferencia`);
+  }
+  requestAnimationFrame(loop);
+}
+
+function drawBox({ box, probs }, W) {
+  const top = LABELS.reduce((a, b) => (probs[a] > probs[b] ? a : b));
+  const x = W - box.x - box.w, y = box.y, c = COLORS[top];
+  ctx.lineWidth = 3; ctx.strokeStyle = c; ctx.strokeRect(x, y, box.w, box.h);
+  const text = `${ES[top]} ${Math.round(probs[top] * 100)}%`;
+  ctx.font = "bold 18px system-ui, sans-serif";
+  const tw = ctx.measureText(text).width;
+  const ty = Math.max(0, y - 28);
+  ctx.fillStyle = c; ctx.fillRect(x, ty, tw + 14, 26);
+  ctx.fillStyle = "#000"; ctx.fillText(text, x + 7, ty + 19);
+}
+</script>
+</body>
+</html>

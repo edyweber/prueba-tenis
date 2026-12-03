@@ -1,0 +1,3 @@
+# Archivos pesados: se suben solo al Space de Hugging Face
+model/onnx/
+blaze_face_short_range.tflite
