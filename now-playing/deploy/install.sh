@@ -36,9 +36,10 @@ if [ -f "$HOME/.config/wayfire.ini" ] && ! grep -q kiosk.sh "$HOME/.config/wayfi
 fi
 
 echo
-echo "Listo. Proximos pasos (se pueden correr desde cualquier carpeta):"
-echo "  1) $APP/.venv/bin/python -m nowplaying devices    # elegir microfono"
-echo "  2) $APP/.venv/bin/python -m nowplaying -c $APP/config.toml levels   # calibrar silence_db"
-echo "  3) nano $APP/config.toml"
+echo "Listo. Proximos pasos:"
+echo "  cd $APP"
+echo "  1) .venv/bin/python -m nowplaying devices                   # elegir microfono"
+echo "  2) .venv/bin/python -m nowplaying -c config.toml levels     # calibrar silence_db"
+echo "  3) nano config.toml"
 echo "     systemctl --user restart now-playing"
 echo "  Logs: journalctl --user -u now-playing -f"
