@@ -2,7 +2,9 @@
 # acceso al audio (PipeWire/ALSA). Lo instala deploy/install.sh.
 [Unit]
 Description=Now Playing (reconocimiento de música)
-After=network-online.target sound.target
+# Esperar al sistema de audio de la sesión (PipeWire) antes de abrir el mic.
+After=network-online.target sound.target pipewire.service pipewire-pulse.service wireplumber.service
+Wants=pipewire.service pipewire-pulse.service wireplumber.service
 
 [Service]
 WorkingDirectory=%h/now-playing

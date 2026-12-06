@@ -116,7 +116,15 @@ def _highpass(x: np.ndarray, alpha: float) -> np.ndarray:
 
 
 class MicCapture:
-    """Lee del micrófono con sounddevice y escribe al RingBuffer."""
+    """Lee del micrófono con sounddevice y escribe al RingBuffer.
+
+    El micrófono se abre en un hilo aparte que lo vigila: si no se puede abrir
+    (p.ej. al arrancar la Pi, antes de que esté listo el sistema de audio) o
+    deja de llegar audio, lo reabre solo. Así la pantalla nunca se cuelga
+    esperando al micrófono."""
+
+    STALE_SECONDS = 5.0
+    RETRY_SECONDS = 3.0
 
     def __init__(self, buffer: RingBuffer, device=None, channels: int = 1, block_seconds: float = 0.1):
         self.buffer = buffer
@@ -124,8 +132,15 @@ class MicCapture:
         self.channels = channels
         self.block = int(buffer.samplerate * block_seconds)
         self._stream = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.ok = False
 
     def start(self) -> None:
+        self._thread = threading.Thread(target=self._supervise, name="mic", daemon=True)
+        self._thread.start()
+
+    def _open(self) -> None:
         import sounddevice as sd
 
         def callback(indata, frames, time_info, status):
@@ -134,7 +149,7 @@ class MicCapture:
             mono = indata.mean(axis=1) if indata.shape[1] > 1 else indata[:, 0]
             self.buffer.write(mono)
 
-        self._stream = sd.InputStream(
+        stream = sd.InputStream(
             device=self.device,
             channels=self.channels,
             samplerate=self.buffer.samplerate,
@@ -142,13 +157,65 @@ class MicCapture:
             dtype="float32",
             callback=callback,
         )
-        self._stream.start()
+        stream.start()
+        self._stream = stream
         log.info("Micrófono abierto: %s @ %d Hz", self.device or "default", self.buffer.samplerate)
 
+    def _close(self) -> None:
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            try:
+                stream.abort()
+                stream.close()
+            except Exception as e:  # noqa: BLE001
+                log.debug("cerrando micrófono: %s", e)
+
+    def _reset_portaudio(self) -> None:
+        # PortAudio arma la lista de dispositivos al iniciarse; si el sistema
+        # de audio no estaba listo, hay que reiniciarlo para que lo vea.
+        try:
+            import sounddevice as sd
+
+            sd._terminate()
+            sd._initialize()
+        except Exception as e:  # noqa: BLE001
+            log.debug("reinicio de PortAudio: %s", e)
+
+    def _supervise(self) -> None:
+        failures = 0
+        opened_at = time.monotonic()
+        while not self._stop.is_set():
+            if self._stream is None:
+                try:
+                    opened_at = time.monotonic()
+                    self._open()
+                    failures = 0
+                except Exception as e:  # noqa: BLE001
+                    failures += 1
+                    self.ok = False
+                    if failures == 1 or failures % 10 == 0:
+                        log.warning("No se pudo abrir el micrófono (%s); reintento cada %.0fs", e, self.RETRY_SECONDS)
+                    self._close()
+                    self._reset_portaudio()
+                    self._stop.wait(self.RETRY_SECONDS)
+                    continue
+            last = self.buffer.last_write_time
+            stale = last is None or time.monotonic() - last > self.STALE_SECONDS
+            if stale and time.monotonic() - opened_at > self.STALE_SECONDS:
+                log.warning("El micrófono dejó de enviar audio; lo reabro")
+                self.ok = False
+                self._close()
+                self._reset_portaudio()
+                self._stop.wait(1.0)
+                continue
+            self.ok = not stale
+            self._stop.wait(1.0)
+        self._close()
+
     def stop(self) -> None:
-        if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=3)
 
 
 class FileCapture:
