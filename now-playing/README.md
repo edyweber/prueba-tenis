@@ -1,0 +1,125 @@
+# Now Playing 🎶
+
+Una Raspberry Pi con micrófono y pantalla que escucha lo que suena en tu equipo
+de audio (vinilo, CD, radio, streaming) y muestra tapa, tema, artista, disco y
+progreso. La idea viene de *now-spinning*, pero está armada para **reconocer
+mucho más rápido**.
+
+![pantalla](docs/playing-800x480.png)
+
+## Por qué es más rápido
+
+Los proyectos tipo now-spinning hacen un ciclo fijo: grabar ~10 s → mandar a
+Shazam → esperar la respuesta (con reintentos de hasta un minuto) → dormir →
+repetir. Desde que empieza un tema hasta verlo en pantalla pasan fácil 15–30 s.
+Además no se enteran de que cambió el tema hasta la siguiente vuelta del ciclo.
+
+| | Ciclo clásico | Now Playing |
+|---|---|---|
+| Grabación | graba 10 s *y recién después* pregunta | el micrófono graba siempre en un buffer circular de 30 s; el audio ya está cuando hace falta |
+| Primer intento | a los ~10 s | a los **3 s** de detectar música |
+| Si no acierta | espera otro ciclo completo | intentos **superpuestos** a los 5, 8 y 12 s, sin esperar al anterior; gana el primero que acierta |
+| Errores de red / límite | shazamio reintenta hasta 20 veces, hasta 60 s cada vez | falla rápido (timeout 8 s) y el siguiente intento ya está en camino; backoff sólo si Shazam limita pedidos |
+| Cambio de tema | se entera en la próxima vuelta | detecta el **silencio entre temas**, **predice el final** del tema (offset de Shazam + duración de iTunes), detecta **cambios de timbre** (discos sin pausas) y verifica cada 30 s como red de seguridad |
+| Pedidos a Shazam | constantes | casi ninguno mientras suena un tema ya identificado |
+
+Resultado típico: **~4–6 s** desde que arranca un tema hasta que aparece en
+pantalla (Shazam suele reconocer con 3–5 s de audio limpio).
+
+## Hardware
+
+- **Raspberry Pi 4 o 5** (la Pi 3B+ / Zero 2 W también sirven; el procesamiento es liviano, lo pesado es Chromium).
+- **Micrófono USB** omnidireccional (cualquier mic USB "plug & play" sirve). Ubicalo cerca de un parlante, no pegado.
+  - *Alternativa con mejor reconocimiento:* una placa de sonido USB con entrada de línea conectada a la salida REC/TAPE del amplificador. Mismo software, cero ruido ambiente.
+- **Pantalla**: la interfaz se adapta sola a horizontal (p.ej. 800×480, 1024×600, 7" oficial) o cuadrada/vertical (p.ej. HyperPixel 4 Square 720×720).
+- Raspberry Pi OS **con escritorio** (Bookworm o Trixie, 64 bits) y conexión a internet.
+
+## Instalación en la Raspberry
+
+```bash
+git clone <este repo>
+```
+
+```bash
+cp -r prueba-tenis/now-playing ~/now-playing
+```
+
+```bash
+bash ~/now-playing/deploy/install.sh
+```
+
+Eso instala dependencias, crea el entorno de Python, deja la app corriendo como
+servicio y configura Chromium en modo kiosco al iniciar el escritorio.
+
+### Calibrar
+
+1. Elegí el micrófono:
+   ```bash
+   ~/now-playing/.venv/bin/python -m nowplaying devices
+   ```
+   y poné su número o nombre en `~/now-playing/config.toml` (`[audio] device = ...`).
+2. Medí el nivel con el equipo en pausa y sonando:
+   ```bash
+   ~/now-playing/.venv/bin/python -m nowplaying levels
+   ```
+   Poné `silence_db` en un valor intermedio (p.ej. si en pausa da -62 y sonando -30, usá -50).
+3. Reiniciá:
+   ```bash
+   systemctl --user restart now-playing
+   ```
+
+Logs en vivo (muestra cuánto tarda cada reconocimiento):
+
+```bash
+journalctl --user -u now-playing -f
+```
+
+La pantalla también se puede ver desde cualquier navegador de la red en
+`http://<ip-de-la-pi>:8080`. El historial está en `http://<ip>:8080/api/history`.
+
+## Probar sin la Raspberry
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+```
+
+```bash
+.venv/bin/python -m nowplaying run --demo
+```
+
+`--demo` usa un reconocedor falso (sin internet) y `--file algo.wav` reemplaza
+el micrófono por un WAV reproducido en tiempo real. Con un WAV de un tema real y
+sin `--demo` se prueba el reconocimiento de punta a punta. Tests:
+
+```bash
+.venv/bin/python -m pytest
+```
+
+## Ajustes útiles (`config.toml`)
+
+| Opción | Para qué |
+|---|---|
+| `engine.silence_db` | umbral de silencio (calibrar con `levels`) |
+| `engine.gap_seconds` | silencio mínimo entre temas (vinilo: 1–2 s) |
+| `engine.attempt_at` | cuándo se disparan los intentos superpuestos |
+| `engine.verify_every` | verificación periódica con un tema en pantalla |
+| `engine.change_threshold` | sensibilidad del detector de cambio de timbre (subilo si dispara de más) |
+| `engine.max_skew` | rechaza coincidencias dudosas; 0.02 tolera un tocadiscos levemente fuera de velocidad |
+| `engine.idle_after` | tras cuánto silencio pasa a reloj + "Sonó recién" |
+
+## Cómo está armado
+
+```
+nowplaying/
+  audio.py       captura continua → buffer circular; WAV normalizado con pasa-altos
+  engine.py      la lógica de cuándo preguntar (sesiones, intentos superpuestos, detección de cambios)
+  recognizer.py  Shazam (shazamio) sin reintentos largos + duración vía iTunes
+  server.py      servidor local + Server-Sent Events hacia la pantalla
+  history.py     historial en SQLite
+  static/        la pantalla (HTML/CSS/JS, sin dependencias externas)
+deploy/          servicio systemd, kiosco de Chromium, instalador
+```
+
+Nota: usa la API no oficial de Shazam (vía `shazamio`), igual que now-spinning.
+Es para uso personal; si Shazam cambia algo, actualizar `shazamio` suele
+alcanzar.

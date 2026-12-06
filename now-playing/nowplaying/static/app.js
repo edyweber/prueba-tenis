@@ -1,0 +1,146 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const body = document.body;
+
+let state = { status: "idle", track: null, position: null, duration: null, sent_at: 0, searching: false };
+let shownKey = null;
+let bgFront = $("bg");
+let bgBack = $("bg2");
+
+function fmt(sec) {
+  if (sec == null || !isFinite(sec) || sec < 0) return "0:00";
+  const s = Math.floor(sec);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function ago(ts) {
+  const d = Date.now() / 1000 - ts;
+  if (d < 90) return "recién";
+  if (d < 3600) return `hace ${Math.round(d / 60)} min`;
+  if (d < 86400) return `hace ${Math.round(d / 3600)} h`;
+  return new Date(ts * 1000).toLocaleDateString("es", { day: "numeric", month: "short" });
+}
+
+function preload(url) {
+  return new Promise((resolve) => {
+    if (!url) return resolve(false);
+    const img = new Image();
+    img.onload = () => resolve(true);
+    img.onerror = () => resolve(false);
+    img.src = url;
+  });
+}
+
+async function showTrack(t) {
+  if (!t) return;
+  const changed = t.key !== shownKey;
+  if (changed) {
+    shownKey = t.key;
+    const ok = await preload(t.cover_url);
+    if (shownKey !== t.key) return; // llegó otro tema mientras cargaba
+    body.classList.toggle("no-art", !ok);
+    if (ok) {
+      $("art").src = t.cover_url;
+      bgBack.style.backgroundImage = `url("${t.cover_url}")`;
+      bgBack.classList.add("on");
+      bgFront.classList.remove("on");
+      [bgFront, bgBack] = [bgBack, bgFront];
+    }
+  }
+  $("title").textContent = t.title || "";
+  $("artist").textContent = t.artist || "";
+  $("album").textContent = [t.album, t.year].filter(Boolean).join(" · ");
+}
+
+function render() {
+  const s = state;
+  // Sin tema todavía (o en reposo): reloj + últimos temas.
+  body.classList.toggle("idle", s.status === "idle" || !s.track);
+  body.classList.toggle("playing", s.status === "playing");
+  body.classList.toggle("searching", !!s.searching);
+  let txt = "En reposo";
+  if (s.searching) txt = s.status === "playing" ? "Escuchando cambio de tema" : "Escuchando";
+  else if (s.status === "playing") txt = "Identificado";
+  else if (s.status === "listening") txt = "Sin coincidencias";
+  $("status-text").textContent = txt;
+  if (s.track && s.status !== "idle") showTrack(s.track);
+  if (s.history) renderHistory(s.history);
+}
+
+function renderHistory(items) {
+  const ol = $("recent-list");
+  ol.innerHTML = "";
+  for (const t of items.slice(0, 5)) {
+    const li = document.createElement("li");
+    const img = document.createElement("img");
+    if (t.cover_url) img.src = t.cover_url;
+    const txt = document.createElement("span");
+    const b = document.createElement("b");
+    b.textContent = t.title;
+    txt.append(b, ` — ${t.artist}`);
+    const when = document.createElement("span");
+    when.className = "when";
+    when.textContent = ago(t.ts);
+    li.append(img, txt, when);
+    ol.append(li);
+  }
+  $("recent").hidden = items.length === 0;
+}
+
+// Barra de progreso interpolada localmente (no depende de eventos).
+function tickProgress() {
+  const s = state;
+  const dur = s.duration;
+  const show = s.status === "playing" && s.position != null && dur;
+  $("progress").hidden = !show;
+  if (show) {
+    const pos = Math.min(dur, s.position + (Date.now() / 1000 - s.sent_at));
+    $("bar-fill").style.width = `${(100 * pos) / dur}%`;
+    $("t-pos").textContent = fmt(pos);
+    $("t-dur").textContent = fmt(dur);
+  }
+}
+
+function tickClock() {
+  const now = new Date();
+  $("clock").textContent = now.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+  const d = now.toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" });
+  $("date").textContent = d.charAt(0).toUpperCase() + d.slice(1);
+}
+
+function setLevel(db) {
+  // -70 dB → nada, -10 dB → lleno
+  const v = Math.max(0, Math.min(1, (db + 70) / 60));
+  const bars = document.querySelectorAll(".meter i");
+  bars.forEach((el, i) => {
+    const wobble = 0.75 + 0.25 * Math.sin(Date.now() / 90 + i * 1.7);
+    el.style.height = `${Math.max(15, Math.min(100, v * 100 * wobble * (0.6 + 0.4 * ((i % 3) / 2))))}%`;
+  });
+}
+
+function connect() {
+  const es = new EventSource("/events");
+  const apply = (e) => {
+    const d = JSON.parse(e.data);
+    state = { ...state, ...d };
+    render();
+  };
+  for (const kind of ["state", "track", "searching", "gap", "idle"]) es.addEventListener(kind, apply);
+  es.addEventListener("level", (e) => {
+    const d = JSON.parse(e.data);
+    setLevel(d.level_db);
+    if (d.status !== state.status || d.searching !== state.searching) {
+      state.status = d.status;
+      state.searching = d.searching;
+      render();
+    }
+  });
+  es.onopen = () => ($("offline").hidden = true);
+  es.onerror = () => ($("offline").hidden = false); // EventSource reconecta solo
+}
+
+tickClock();
+setInterval(tickClock, 1000);
+setInterval(tickProgress, 500);
+connect();

@@ -1,0 +1,99 @@
+"""Configuración. Todo tiene un valor por defecto razonable; se puede
+sobreescribir con un archivo TOML (ver config.example.toml)."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field, fields, is_dataclass
+from pathlib import Path
+
+
+@dataclass
+class AudioConfig:
+    device: str | int | None = None  # None = micrófono por defecto del sistema
+    samplerate: int = 44100
+    channels: int = 1
+    buffer_seconds: float = 30.0  # audio que se guarda siempre en memoria
+    block_seconds: float = 0.1
+
+
+@dataclass
+class EngineConfig:
+    tick_seconds: float = 0.2
+    # Nivel (dBFS) por debajo del cual consideramos que hay silencio.
+    # Usá `python -m nowplaying levels` para calibrarlo con tu equipo.
+    silence_db: float = -50.0
+    # Silencio mínimo para considerar que terminó un tema (surco entre temas).
+    gap_seconds: float = 1.5
+    # Silencio tras el cual la pantalla pasa a modo reposo.
+    idle_after: float = 45.0
+    # Cuándo disparar intentos (segundos después de detectar música). Los
+    # intentos se superponen: el primero que acierta gana.
+    attempt_at: tuple[float, ...] = (3.0, 5.0, 8.0, 12.0)
+    retry_every: float = 6.0  # si ninguno acertó, reintentar cada N s
+    slow_retry_after: float = 60.0  # tras N s sin acierto, reintentar más lento
+    slow_retry_every: float = 20.0
+    min_window: float = 3.0
+    max_window: float = 12.0  # Shazam no devuelve nada con ventanas >= 15 s
+    # Con un tema identificado: verificación periódica (para CD/streaming sin
+    # silencios entre temas).
+    verify_every: float = 30.0
+    verify_window: float = 8.0
+    # Detector de cambio de tema por espectro (gapless / DJ mixes).
+    change_detection: bool = True
+    change_threshold: float = 4.5
+    change_cooldown: float = 15.0
+    # Límite de pedidos a Shazam.
+    max_inflight: int = 2
+    min_request_interval: float = 1.0
+    rate_limit_backoff: float = 20.0
+    # Rechazar coincidencias con desfase de velocidad mayor (fracción).
+    # 0.02 tolera tocadiscos un poco descalibrados; None = aceptar todo.
+    max_skew: float | None = 0.02
+
+
+@dataclass
+class RecognizerConfig:
+    language: str = "es-ES"
+    country: str = "AR"
+    timeout_seconds: float = 8.0
+    # Buscar duración del tema en iTunes (permite barra de progreso y
+    # adelantarse al final del tema).
+    fetch_duration: bool = True
+
+
+@dataclass
+class ServerConfig:
+    host: str = "0.0.0.0"
+    port: int = 8080
+    history_db: str = "~/.local/share/now-playing/history.sqlite3"
+
+
+@dataclass
+class Config:
+    audio: AudioConfig = field(default_factory=AudioConfig)
+    engine: EngineConfig = field(default_factory=EngineConfig)
+    recognizer: RecognizerConfig = field(default_factory=RecognizerConfig)
+    server: ServerConfig = field(default_factory=ServerConfig)
+
+
+def _apply(obj, data: dict) -> None:
+    known = {f.name: f for f in fields(obj)}
+    for key, value in data.items():
+        if key not in known:
+            raise ValueError(f"Opción desconocida en config: {key}")
+        current = getattr(obj, key)
+        if is_dataclass(current):
+            _apply(current, value)
+        elif isinstance(current, tuple):
+            setattr(obj, key, tuple(value))
+        else:
+            setattr(obj, key, value)
+
+
+def load_config(path: str | Path | None) -> Config:
+    cfg = Config()
+    if path:
+        with open(path, "rb") as fh:
+            _apply(cfg, tomllib.load(fh))
+    return cfg

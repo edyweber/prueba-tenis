@@ -1,0 +1,72 @@
+from pathlib import Path
+
+import numpy as np
+
+from nowplaying.config import load_config
+from nowplaying.engine import ChangeDetector
+from nowplaying.recognizer import parse_shazam
+
+SAMPLE = {
+    "matches": [{"id": "1", "offset": 42.73, "timeskew": 0.0004, "frequencyskew": 0.0}],
+    "track": {
+        "key": "5933917",
+        "title": "Wish You Were Here",
+        "subtitle": "Pink Floyd",
+        "url": "https://www.shazam.com/track/5933917/wish-you-were-here",
+        "genres": {"primary": "Rock"},
+        "images": {"coverart": "https://is1-ssl.mzstatic.com/image/thumb/Music/x/400x400cc.jpg"},
+        "hub": {"actions": [{"name": "apple", "type": "applemusicplay", "id": "1065975633"}]},
+        "sections": [
+            {
+                "type": "SONG",
+                "metadata": [
+                    {"title": "Album", "text": "Wish You Were Here"},
+                    {"title": "Label", "text": "Pink Floyd Records"},
+                    {"title": "Released", "text": "1975"},
+                ],
+            }
+        ],
+    },
+}
+
+
+def test_parse_shazam():
+    m = parse_shazam(SAMPLE)
+    assert m.offset == 42.73
+    assert m.track.artist == "Pink Floyd"
+    assert m.track.album == "Wish You Were Here"
+    assert m.track.year == "1975"
+    assert m.track.apple_id == "1065975633"
+    assert m.track.cover_url.endswith("/800x800cc.jpg")
+
+
+def test_parse_no_match():
+    assert parse_shazam({"matches": [], "retryms": 4000}) is None
+
+
+def test_example_config_loads():
+    cfg = load_config(Path(__file__).parent.parent / "config.example.toml")
+    assert cfg.engine.attempt_at == (3.0, 5.0, 8.0, 12.0)
+    assert cfg.server.port == 8080
+
+
+def _sig(kind, sr, secs, rng):
+    t = np.arange(int(sr * secs)) / sr
+    if kind == "low":
+        x = np.sin(2 * np.pi * 110 * t) + 0.5 * np.sin(2 * np.pi * 220 * t)
+    else:
+        x = np.sin(2 * np.pi * 3000 * t) + 0.5 * np.sin(2 * np.pi * 5200 * t)
+    return (0.2 * x + 0.01 * rng.standard_normal(len(t))).astype(np.float32)
+
+
+def test_change_detector():
+    sr = 16000
+    rng = np.random.default_rng(1)
+    det = ChangeDetector(sr)
+    det._threshold = 4.5
+    # 60 ticks del mismo timbre: no dispara.
+    fired = [det.update(_sig("low", sr, 2.0, rng), i * 0.2, True) for i in range(60)]
+    assert not any(fired)
+    # Cambia el timbre: dispara en pocos ticks.
+    fired = [det.update(_sig("high", sr, 2.0, rng), 12 + i * 0.2, True) for i in range(10)]
+    assert any(fired)

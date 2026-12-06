@@ -1,0 +1,154 @@
+:root {
+  --fg: #f5f3ef;
+  --fg-dim: rgba(245, 243, 239, 0.66);
+  --fg-faint: rgba(245, 243, 239, 0.38);
+  --accent: #f5f3ef;
+  --pad: 5vmin;
+  --fade: 700ms;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  width: 100%; height: 100%;
+  background: #0b0b0c;
+  color: var(--fg);
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  overflow: hidden;
+  cursor: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Fondo: la tapa del disco, desenfocada y oscurecida. Dos capas para hacer
+   crossfade al cambiar de tema. */
+#bg, #bg2 {
+  position: fixed; inset: -10%;
+  background-size: cover; background-position: center;
+  filter: blur(60px) saturate(1.3) brightness(0.45);
+  transform: scale(1.1);
+  opacity: 0;
+  transition: opacity 1.2s ease;
+}
+#bg.on, #bg2.on { opacity: 1; }
+
+main {
+  position: fixed; inset: 0;
+  padding: var(--pad);
+  transition: opacity var(--fade) ease;
+}
+
+/* ---------- Sonando ---------- */
+#playing {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 6vmin;
+}
+.art-wrap {
+  position: relative;
+  height: calc(100vh - 2 * var(--pad));
+  max-height: 86vw;
+  aspect-ratio: 1;
+  border-radius: 1.4vmin;
+  overflow: hidden;
+  box-shadow: 0 2.5vmin 7vmin rgba(0, 0, 0, 0.55);
+  background: #222;
+}
+#art { width: 100%; height: 100%; object-fit: cover; display: block; transition: opacity 500ms ease; }
+#art-fallback {
+  position: absolute; inset: 0;
+  display: none; place-items: center;
+  font-size: 30vmin; color: var(--fg-faint);
+  background: linear-gradient(135deg, #2a2a30, #121214);
+}
+.no-art #art-fallback { display: grid; }
+.no-art #art { opacity: 0; }
+
+.info { min-width: 0; }
+#title {
+  font-size: clamp(24px, 7.5vmin, 96px);
+  font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+#artist {
+  margin-top: 2vmin;
+  font-size: clamp(18px, 5vmin, 64px);
+  font-weight: 500;
+  color: var(--fg-dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#album {
+  margin-top: 1.5vmin;
+  font-size: clamp(14px, 3.4vmin, 40px);
+  color: var(--fg-faint);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#progress { margin-top: 5vmin; max-width: 70vmin; }
+.bar { height: 0.7vmin; min-height: 3px; background: rgba(255,255,255,0.18); border-radius: 99px; overflow: hidden; }
+#bar-fill { height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width 0.5s linear; }
+.times {
+  display: flex; justify-content: space-between;
+  margin-top: 1.2vmin;
+  font-size: clamp(12px, 2.6vmin, 28px);
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Pantallas cuadradas o verticales (p.ej. 720x720): apilar. */
+@media (max-aspect-ratio: 5/4) {
+  #playing { grid-template-columns: 1fr; grid-template-rows: auto auto; justify-items: center; text-align: center; gap: 3vmin; align-content: center; }
+  .art-wrap { height: auto; width: min(62vh, 86vw); }
+  #title { font-size: clamp(22px, 6vmin, 80px); }
+  #artist { font-size: clamp(16px, 4.2vmin, 56px); }
+  #progress { margin: 3vmin auto 0; width: min(62vh, 86vw); }
+}
+
+/* ---------- Reposo ---------- */
+#idle-view {
+  display: flex; flex-direction: column; justify-content: center;
+  padding-left: 8vw;
+}
+#clock { font-size: 22vmin; font-weight: 200; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1; }
+#date { font-size: 4vmin; color: var(--fg-dim); margin-top: 1vmin; }
+#recent { margin-top: 6vmin; }
+#recent h3 { font-size: 2.6vmin; text-transform: uppercase; letter-spacing: 0.15em; color: var(--fg-faint); font-weight: 600; margin-bottom: 2vmin; }
+#recent-list { list-style: none; display: grid; gap: 1.6vmin; }
+#recent-list li { display: flex; align-items: center; gap: 2vmin; font-size: 3vmin; color: var(--fg-dim); }
+#recent-list img { width: 6vmin; height: 6vmin; border-radius: 0.6vmin; object-fit: cover; background: #222; }
+#recent-list b { color: var(--fg); font-weight: 600; }
+#recent-list .when { color: var(--fg-faint); font-size: 2.4vmin; margin-left: auto; padding-right: 8vw; }
+
+body.idle #playing { opacity: 0; pointer-events: none; }
+body:not(.idle) #idle-view { opacity: 0; pointer-events: none; }
+
+/* ---------- Estado ---------- */
+#status {
+  position: fixed; right: 3vmin; bottom: 3vmin;
+  display: flex; align-items: center; gap: 1.4vmin;
+  font-size: clamp(11px, 2.2vmin, 22px);
+  color: var(--fg-faint);
+  padding: 1vmin 1.8vmin;
+  border-radius: 99px;
+  background: rgba(0,0,0,0.25);
+  backdrop-filter: blur(8px);
+  transition: opacity 400ms ease;
+}
+.meter { display: inline-flex; align-items: flex-end; gap: 0.35vmin; height: 2.4vmin; }
+.meter i { width: 0.45vmin; min-width: 2px; height: 15%; background: currentColor; border-radius: 1px; transition: height 120ms linear; }
+body.searching #status { color: var(--fg); }
+body.searching #status-text::after { content: ""; animation: dots 1.2s steps(4) infinite; }
+@keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+/* Con un tema en pantalla y sin buscar, el indicador casi desaparece. */
+body.playing:not(.searching) #status { opacity: 0.35; }
+
+#offline {
+  position: fixed; left: 50%; top: 3vmin; transform: translateX(-50%);
+  background: #5a1d1d; color: #fff; padding: 1vmin 2.5vmin; border-radius: 99px; font-size: 2.4vmin;
+}
+
+/* Cuadrada/vertical: el indicador arriba, para no tapar los tiempos. */
+@media (max-aspect-ratio: 5/4) {
+  #status { bottom: auto; top: 3vmin; }
+}

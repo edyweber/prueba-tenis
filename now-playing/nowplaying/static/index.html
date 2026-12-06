@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Now Playing</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="idle">
+  <div id="bg" aria-hidden="true"></div>
+  <div id="bg2" aria-hidden="true"></div>
+
+  <main id="playing">
+    <div class="art-wrap">
+      <img id="art" alt="">
+      <div id="art-fallback" aria-hidden="true">♪</div>
+    </div>
+    <section class="info">
+      <h1 id="title"></h1>
+      <h2 id="artist"></h2>
+      <p id="album"></p>
+      <div id="progress" hidden>
+        <div class="bar"><div id="bar-fill"></div></div>
+        <div class="times"><span id="t-pos">0:00</span><span id="t-dur">0:00</span></div>
+      </div>
+    </section>
+  </main>
+
+  <main id="idle-view">
+    <div id="clock">--:--</div>
+    <div id="date"></div>
+    <section id="recent">
+      <h3>Sonó recién</h3>
+      <ol id="recent-list"></ol>
+    </section>
+  </main>
+
+  <div id="status">
+    <span class="meter"><i></i><i></i><i></i><i></i><i></i></span>
+    <span id="status-text">En reposo</span>
+  </div>
+  <div id="offline" hidden>Sin conexión con el servicio…</div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

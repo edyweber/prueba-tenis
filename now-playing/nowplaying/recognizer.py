@@ -1,0 +1,136 @@
+"""Reconocimiento vía Shazam (shazamio) + datos extra de iTunes."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import asdict, dataclass
+
+log = logging.getLogger(__name__)
+
+
+class RateLimited(Exception):
+    pass
+
+
+@dataclass
+class Track:
+    key: str
+    title: str
+    artist: str
+    album: str | None = None
+    year: str | None = None
+    label: str | None = None
+    genre: str | None = None
+    cover_url: str | None = None
+    apple_id: str | None = None
+    shazam_url: str | None = None
+    duration: float | None = None  # segundos, si se conoce
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class Match:
+    track: Track
+    offset: float  # segundos dentro del tema donde EMPIEZA la muestra enviada
+    skew: float = 0.0
+
+
+def _bigger_art(url: str | None, size: int = 800) -> str | None:
+    # Las URLs de mzstatic llevan el tamaño en el nombre: .../400x400cc.jpg
+    if not url:
+        return url
+    import re
+
+    return re.sub(r"/\d+x\d+(\w*)\.(jpg|png|webp)$", rf"/{size}x{size}\1.\2", url)
+
+
+def parse_shazam(resp: dict) -> Match | None:
+    matches = resp.get("matches") or []
+    track = resp.get("track")
+    if not matches or not track:
+        return None
+    m = matches[0]
+    meta: dict[str, str] = {}
+    for section in track.get("sections") or []:
+        if section.get("type") == "SONG":
+            for item in section.get("metadata") or []:
+                if "title" in item and "text" in item:
+                    meta[item["title"].lower()] = item["text"]
+    apple_id = None
+    for action in (track.get("hub") or {}).get("actions") or []:
+        if action.get("type") == "applemusicplay" and action.get("id"):
+            apple_id = str(action["id"])
+            break
+    images = track.get("images") or {}
+    t = Track(
+        key=str(track.get("key")),
+        title=track.get("title") or "?",
+        artist=track.get("subtitle") or "",
+        album=meta.get("album") or meta.get("álbum"),
+        year=meta.get("released") or meta.get("publicado") or meta.get("lanzamiento"),
+        label=meta.get("label") or meta.get("sello"),
+        genre=(track.get("genres") or {}).get("primary"),
+        cover_url=_bigger_art(images.get("coverarthq") or images.get("coverart")),
+        apple_id=apple_id,
+        shazam_url=track.get("url"),
+    )
+    skew = max(abs(m.get("timeskew") or 0.0), abs(m.get("frequencyskew") or 0.0))
+    return Match(track=t, offset=float(m.get("offset") or 0.0), skew=skew)
+
+
+class ShazamRecognizer:
+    def __init__(self, language: str = "es-ES", country: str = "AR", timeout: float = 8.0, fetch_duration: bool = True):
+        from aiohttp_retry import ExponentialRetry
+        from shazamio import Shazam
+        from shazamio.client import HTTPClient
+
+        # shazamio por defecto reintenta hasta 20 veces con esperas de hasta
+        # 60 s: eso hace que un intento "colgado" tarde un minuto. Acá
+        # preferimos fallar rápido; el motor ya hace intentos superpuestos.
+        self._http = HTTPClient(retry_options=ExponentialRetry(attempts=2, start_timeout=0.3, max_timeout=1.0, statuses={500, 502, 503, 504}))
+        self._shazam = Shazam(language=language, endpoint_country=country, http_client=self._http)
+        self.timeout = timeout
+        self.fetch_duration = fetch_duration
+        self._duration_cache: dict[str, float | None] = {}
+        self._session = None
+
+    async def recognize(self, wav: bytes) -> Match | None:
+        from shazamio import RateLimited as ShzRateLimited
+
+        try:
+            resp = await asyncio.wait_for(self._shazam.recognize(wav), self.timeout)
+        except ShzRateLimited as e:
+            raise RateLimited(str(e)) from e
+        return parse_shazam(resp)
+
+    async def duration_for(self, track: Track) -> float | None:
+        """Duración del tema vía iTunes lookup (API pública)."""
+        if not self.fetch_duration or not track.apple_id:
+            return None
+        if track.apple_id in self._duration_cache:
+            return self._duration_cache[track.apple_id]
+        dur = None
+        try:
+            import aiohttp
+
+            if self._session is None:
+                self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.timeout))
+            url = f"https://itunes.apple.com/lookup?id={track.apple_id}"
+            async with self._session.get(url) as r:
+                # iTunes responde text/javascript: no validar content-type.
+                data = await r.json(content_type=None)
+            results = (data.get("results") or []) if isinstance(data, dict) else []
+            if results and results[0].get("trackTimeMillis"):
+                dur = results[0]["trackTimeMillis"] / 1000.0
+        except Exception as e:  # noqa: BLE001 - es un dato opcional
+            log.debug("iTunes lookup falló: %s", e)
+        self._duration_cache[track.apple_id] = dur
+        return dur
+
+    async def close(self) -> None:
+        await self._shazam.close()
+        if self._session is not None:
+            await self._session.close()

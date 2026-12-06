@@ -1,0 +1,414 @@
+"""Motor de reconocimiento.
+
+Por qué es más rápido que el enfoque clásico ("grabar 10 s → preguntar a
+Shazam → dormir → repetir"):
+
+1. Captura continua en buffer circular: el audio ya está grabado cuando
+   decidimos preguntar. No hay tiempo muerto de grabación.
+2. Intentos escalonados y superpuestos: a los 3 s de detectar música se manda
+   un primer intento con 3 s de audio; a los 5 s otro con 5 s, a los 8 s otro
+   con 8 s… sin esperar a que termine el anterior. El primero que acierta gana.
+   Shazam suele reconocer con 3–5 s, así que normalmente el tema aparece en
+   ~4–6 s en lugar de 12–20 s.
+3. Detección de cambio de tema sin preguntar todo el tiempo:
+   - silencio entre temas (vinilo, CD con pausas) → reconocer apenas vuelve
+     el sonido;
+   - fin previsto del tema (offset que devuelve Shazam + duración de iTunes)
+     → empezar a reconocer justo cuando debería arrancar el siguiente;
+   - cambio brusco del espectro (discos gapless, mixes);
+   - verificación periódica como red de seguridad.
+4. Sin reintentos HTTP larguísimos (ver recognizer.py) y con backoff
+   razonable si Shazam limita pedidos.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+import time
+from dataclasses import dataclass, field
+from typing import Awaitable, Callable, Protocol
+
+import numpy as np
+
+from .audio import RingBuffer, to_wav_bytes
+from .config import EngineConfig
+from .recognizer import Match, RateLimited, Track
+
+log = logging.getLogger(__name__)
+
+
+class Recognizer(Protocol):
+    async def recognize(self, wav: bytes) -> Match | None: ...
+    async def duration_for(self, track: Track) -> float | None: ...
+
+
+@dataclass
+class Attempt:
+    id: int
+    kind: str  # "session" | "verify"
+    session: int
+    window: float
+    sample_start: float  # tiempo de reloj del inicio de la muestra
+    started: float
+    task: asyncio.Task | None = None
+
+
+@dataclass
+class Session:
+    id: int
+    start: float
+    reason: str
+    due: list[float] = field(default_factory=list)  # tiempos absolutos
+    attempts: int = 0
+
+
+class ChangeDetector:
+    """Detecta cambios bruscos de "timbre" (perfil espectral) comparando el
+    último par de segundos contra el promedio desde que se identificó el tema.
+    Independiente del volumen (se normaliza cada perfil)."""
+
+    BANDS = 24
+
+    def __init__(self, samplerate: int):
+        self.samplerate = samplerate
+        lo, hi = 80.0, min(8000.0, samplerate / 2 - 100)
+        self.edges = np.geomspace(lo, hi, self.BANDS + 1)
+        self.reset()
+
+    def reset(self) -> None:
+        self.long: np.ndarray | None = None
+        self.short: np.ndarray | None = None
+        self.n = 0
+        self.over_since: float | None = None
+        self.last_distance = 0.0
+
+    def profile(self, x: np.ndarray) -> np.ndarray | None:
+        if len(x) < 2048:
+            return None
+        n = 4096
+        frames = len(x) // n
+        if frames == 0:
+            return None
+        x = x[: frames * n].reshape(frames, n) * np.hanning(n)
+        spec = np.mean(np.abs(np.fft.rfft(x, axis=1)) ** 2, axis=0)
+        freqs = np.fft.rfftfreq(n, 1.0 / self.samplerate)
+        idx = np.digitize(freqs, self.edges) - 1
+        bands = np.array([spec[idx == b].sum() for b in range(self.BANDS)])
+        db = 10 * np.log10(bands + 1e-12)
+        return db - db.mean()
+
+    def update(self, x: np.ndarray, now: float, loud: bool) -> bool:
+        """Devuelve True si detecta un cambio sostenido."""
+        if not loud:
+            self.over_since = None
+            return False
+        p = self.profile(x)
+        if p is None:
+            return False
+        self.n += 1
+        if self.long is None:
+            self.long = p.copy()
+            self.short = p.copy()
+            return False
+        self.short = 0.6 * self.short + 0.4 * p
+        warm = self.n > 40  # ~8 s con tick de 0.2 s
+        dist = float(np.sqrt(np.mean((self.short - self.long) ** 2)))
+        self.last_distance = dist
+        # El perfil largo se adapta lentamente (≈ 20–30 s).
+        self.long = 0.985 * self.long + 0.015 * p
+        if not warm:
+            return False
+        return dist > self._threshold
+
+    _threshold = 4.5
+
+
+class Engine:
+    def __init__(
+        self,
+        cfg: EngineConfig,
+        buffer: RingBuffer,
+        recognizer: Recognizer,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        on_event: Callable[[str, dict], None] | None = None,
+    ):
+        self.cfg = cfg
+        self.buffer = buffer
+        self.recognizer = recognizer
+        self.clock = clock
+        self.on_event = on_event or (lambda kind, data: None)
+
+        self.status = "idle"  # idle | listening | playing
+        self.current: Track | None = None
+        self.anchor: float | None = None  # reloj en el que el tema estaba en 0:00
+        self.matched_at: float | None = None
+
+        self.in_sound = False
+        self.quiet_since: float | None = None
+        self.session: Session | None = None
+        self._session_counter = 0
+        self._attempt_counter = 0
+        self.inflight: dict[int, Attempt] = {}
+        self.last_request = -math.inf
+        self.backoff_until = -math.inf
+        self.next_verify = math.inf
+        self.verify_misses = 0
+        self.pending_switch: tuple[str, int] | None = None
+        self.end_session_started_for: str | None = None
+        self.last_change_trigger = -math.inf
+        self.level_db = -120.0
+
+        self.change = ChangeDetector(buffer.samplerate)
+        self.change._threshold = cfg.change_threshold
+        self.stats = {"requests": 0, "matches": 0, "misses": 0, "errors": 0}
+        self._max_skew = cfg.max_skew if cfg.max_skew else None
+
+    # ------------------------------------------------------------------ estado
+    def position(self) -> float | None:
+        if self.anchor is None:
+            return None
+        return self.clock() - self.anchor
+
+    def snapshot(self) -> dict:
+        return {
+            "status": self.status,
+            "track": self.current.to_dict() if self.current else None,
+            "position": self.position(),
+            "duration": self.current.duration if self.current else None,
+            "searching": self.session is not None,
+            "level_db": round(self.level_db, 1),
+        }
+
+    def _emit(self, kind: str, **extra) -> None:
+        data = self.snapshot()
+        data.update(extra)
+        self.on_event(kind, data)
+
+    # -------------------------------------------------------------- bucle
+    async def run(self) -> None:
+        while True:
+            try:
+                self.tick()
+            except Exception:  # noqa: BLE001
+                log.exception("error en tick")
+            await asyncio.sleep(self.cfg.tick_seconds)
+
+    def tick(self) -> None:
+        cfg = self.cfg
+        now = self.clock()
+        self.level_db = self.buffer.level_db(0.4)
+        loud = self.level_db > cfg.silence_db
+
+        # --- sonido / silencio
+        if loud:
+            self.quiet_since = None
+            if not self.in_sound:
+                self.in_sound = True
+                log.info("Sonido detectado (%.1f dBFS)", self.level_db)
+                self._start_session(now, "onset")
+        else:
+            if self.quiet_since is None:
+                self.quiet_since = now
+            quiet = now - self.quiet_since
+            if self.in_sound and quiet >= cfg.gap_seconds:
+                self.in_sound = False
+                log.info("Silencio (fin de tema / pausa)")
+                self.session = None  # lo que estaba buscando ya terminó
+                if self.status == "playing":
+                    self._emit("gap")
+            if quiet >= cfg.idle_after and self.status != "idle":
+                self._go_idle()
+
+        # --- con tema identificado: anticipar fin, detectar cambios, verificar
+        if self.status == "playing" and self.in_sound and self.session is None:
+            pos = self.position()
+            dur = self.current.duration if self.current else None
+            if (
+                dur
+                and pos is not None
+                and pos >= dur + 0.25  # justo después: la ventana no mezcla temas
+                and self.end_session_started_for != self.current.key
+            ):
+                self.end_session_started_for = self.current.key
+                self._start_session(now, "predicted-end")
+            elif cfg.change_detection and self.change.update(self.buffer.latest(2.0), now, loud):
+                if now - self.last_change_trigger >= cfg.change_cooldown:
+                    self.last_change_trigger = now
+                    log.info("Cambio de timbre detectado (dist=%.2f)", self.change.last_distance)
+                    self._start_session(now, "change")
+            elif now >= self.next_verify and not self.inflight:
+                self.next_verify = now + cfg.verify_every
+                self._launch(now, "verify", cfg.verify_window)
+
+        # --- intentos programados de la sesión activa
+        s = self.session
+        if s is not None and s.due and now >= s.due[0]:
+            if self._can_request(now):
+                s.due.pop(0)
+                window = min(max(now - s.start, cfg.min_window), cfg.max_window)
+                self._launch(now, "session", window)
+                if not s.due:
+                    elapsed = now - s.start
+                    step = cfg.slow_retry_every if elapsed >= cfg.slow_retry_after else cfg.retry_every
+                    s.due.append(now + step)
+
+    # --------------------------------------------------------- sesiones
+    def _start_session(self, now: float, reason: str) -> None:
+        self._session_counter += 1
+        self.session = Session(
+            id=self._session_counter,
+            start=now,
+            reason=reason,
+            due=[now + t for t in self.cfg.attempt_at],
+        )
+        if self.status == "idle":
+            self.status = "listening"
+        log.info("Buscando tema (%s)", reason)
+        self._emit("searching", reason=reason)
+
+    def _go_idle(self) -> None:
+        log.info("Reposo")
+        self.status = "idle"
+        self.session = None
+        self.anchor = None
+        self.next_verify = math.inf
+        self._emit("idle")
+
+    # --------------------------------------------------------- pedidos
+    def _can_request(self, now: float) -> bool:
+        return (
+            len(self.inflight) < self.cfg.max_inflight
+            and now - self.last_request >= self.cfg.min_request_interval
+            and now >= self.backoff_until
+        )
+
+    def _launch(self, now: float, kind: str, window: float) -> None:
+        if not self._can_request(now):
+            return
+        samples = self.buffer.latest(window)
+        if len(samples) < self.buffer.samplerate * 1.0:
+            return
+        real_window = len(samples) / self.buffer.samplerate
+        self._attempt_counter += 1
+        att = Attempt(
+            id=self._attempt_counter,
+            kind=kind,
+            session=self.session.id if (self.session and kind == "session") else 0,
+            window=real_window,
+            sample_start=now - real_window,
+            started=now,
+        )
+        if self.session and kind == "session":
+            self.session.attempts += 1
+        self.last_request = now
+        self.stats["requests"] += 1
+        wav = to_wav_bytes(samples, self.buffer.samplerate)
+        att.task = asyncio.ensure_future(self._run_attempt(att, wav))
+        self.inflight[att.id] = att
+        log.debug("Intento #%d (%s, %.1fs de audio)", att.id, kind, real_window)
+
+    async def _run_attempt(self, att: Attempt, wav: bytes) -> None:
+        match: Match | None = None
+        error: Exception | None = None
+        try:
+            match = await self.recognizer.recognize(wav)
+        except RateLimited as e:
+            error = e
+            self.backoff_until = self.clock() + self.cfg.rate_limit_backoff
+            log.warning("Shazam limitó los pedidos; espero %.0fs", self.cfg.rate_limit_backoff)
+        except Exception as e:  # noqa: BLE001
+            error = e
+            log.warning("Intento #%d falló: %s", att.id, e)
+        finally:
+            self.inflight.pop(att.id, None)
+        if error is not None:
+            self.stats["errors"] += 1
+            return
+        if match is not None and self._max_skew is not None and match.skew > self._max_skew:
+            log.info("Descarto coincidencia dudosa: %s (skew %.3f)", match.track.title, match.skew)
+            match = None
+        took = self.clock() - att.started
+        if match is None:
+            self.stats["misses"] += 1
+            log.debug("Intento #%d sin resultado (%.1fs)", att.id, took)
+        else:
+            self.stats["matches"] += 1
+            log.info("Intento #%d (%s, %.1fs audio) → %s — %s en %.2fs", att.id, att.kind, att.window, match.track.artist, match.track.title, took)
+        self._handle_result(att, match)
+
+    def _handle_result(self, att: Attempt, match: Match | None) -> None:
+        now = self.clock()
+        same = match is not None and self.current is not None and match.track.key == self.current.key
+
+        if match is None:
+            if att.kind == "verify" and self.status == "playing" and self.in_sound:
+                self.verify_misses += 1
+                if self.verify_misses >= 2 and self.session is None:
+                    self.verify_misses = 0
+                    self._start_session(now, "verify-miss")
+            return
+
+        if same:
+            self._refresh_anchor(att, match)
+            self.verify_misses = 0
+            self.pending_switch = None
+            if self.session is not None and att.kind == "session" and att.session == self.session.id:
+                self.session = None  # resultó ser el mismo tema (p.ej. pasaje suave)
+            if self.status != "playing":
+                self.status = "playing"
+                self._emit("track")
+            return
+
+        # Coincidencia con un tema distinto al actual.
+        active_session = self.session is not None and att.kind == "session" and att.session == self.session.id
+        if active_session or self.current is None:
+            self._accept(att, match)
+            return
+        if att.kind == "verify":
+            # Verificación dice "otro tema" sin silencio de por medio: pedimos
+            # confirmación rápida para evitar parpadeos por un falso positivo.
+            key = match.track.key
+            if self.pending_switch and self.pending_switch[0] == key:
+                self._accept(att, match)
+            else:
+                self.pending_switch = (key, 1)
+                if self.session is None:
+                    self._start_session(now, "verify-mismatch")
+            return
+        # Resultado de una sesión vieja (ya superada): ignorar.
+
+    def _refresh_anchor(self, att: Attempt, match: Match) -> None:
+        self.anchor = att.sample_start - match.offset
+
+    def _accept(self, att: Attempt, match: Match) -> None:
+        self.current = match.track
+        self._refresh_anchor(att, match)
+        self.matched_at = self.clock()
+        self.status = "playing"
+        self.session = None
+        self.pending_switch = None
+        self.verify_misses = 0
+        self.end_session_started_for = None
+        self.next_verify = self.clock() + self.cfg.verify_every
+        self.change.reset()
+        self.last_change_trigger = self.clock()
+        self._emit("track", new=True)
+        if match.track.duration is None:
+            asyncio.ensure_future(self._enrich(match.track))
+
+    async def _enrich(self, track: Track) -> None:
+        try:
+            dur = await self.recognizer.duration_for(track)
+        except Exception:  # noqa: BLE001
+            return
+        if dur and self.current is track:
+            track.duration = dur
+            self._emit("track")
+
+    async def drain(self) -> None:
+        """Espera a que terminen los intentos en vuelo (para tests)."""
+        while self.inflight:
+            await asyncio.gather(*(a.task for a in list(self.inflight.values()) if a.task), return_exceptions=True)

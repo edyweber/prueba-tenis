@@ -1,0 +1,14 @@
+# Servicio de usuario (systemd --user): corre dentro de tu sesión, así tiene
+# acceso al audio (PipeWire/ALSA). Lo instala deploy/install.sh.
+[Unit]
+Description=Now Playing (reconocimiento de música)
+After=network-online.target sound.target
+
+[Service]
+WorkingDirectory=%h/now-playing
+ExecStart=%h/now-playing/.venv/bin/python -m nowplaying -c %h/now-playing/config.toml run
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
