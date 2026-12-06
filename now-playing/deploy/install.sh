@@ -26,13 +26,23 @@ systemctl --user enable --now now-playing.service
 sudo loginctl enable-linger "$USER"
 
 echo "==> Pantalla en modo kiosco al iniciar el escritorio"
-# labwc (Bookworm reciente / Trixie)
-mkdir -p "$HOME/.config/labwc"
-touch "$HOME/.config/labwc/autostart"
-grep -q kiosk.sh "$HOME/.config/labwc/autostart" || echo "$APP/deploy/kiosk.sh &" >> "$HOME/.config/labwc/autostart"
-# wayfire (Bookworm original)
-if [ -f "$HOME/.config/wayfire.ini" ] && ! grep -q kiosk.sh "$HOME/.config/wayfire.ini"; then
-  printf '\n[autostart]\nnowplaying = %s/deploy/kiosk.sh\n' "$APP" >> "$HOME/.config/wayfire.ini"
+# Autostart estandar (XDG): funciona con labwc, wayfire y X11 en Raspberry Pi OS.
+mkdir -p "$HOME/.config/autostart"
+cat > "$HOME/.config/autostart/now-playing-kiosk.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Now Playing
+Exec=$APP/deploy/kiosk.sh
+X-GNOME-Autostart-enabled=true
+DESKTOP
+# Versiones anteriores de este instalador escribian ~/.config/labwc/autostart,
+# que puede reemplazar el autostart del escritorio: sacar esa linea.
+if [ -f "$HOME/.config/labwc/autostart" ]; then
+  sed -i '\#now-playing/deploy/kiosk.sh#d' "$HOME/.config/labwc/autostart"
+  [ -s "$HOME/.config/labwc/autostart" ] || rm -f "$HOME/.config/labwc/autostart"
+fi
+if [ -f "$HOME/.config/wayfire.ini" ]; then
+  sed -i '\#^nowplaying = .*kiosk.sh#d' "$HOME/.config/wayfire.ini"
 fi
 
 echo
