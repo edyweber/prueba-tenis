@@ -40,10 +40,16 @@ class FakeShazam:
         self.rate_limit_next = 0
 
     def song_at(self, t):
-        for start, end, key in self.timeline:
+        for start, end, key, *_ in self.timeline:
             if start <= t < end:
                 return key, start
         return None, None
+
+    def amp_at(self, t, default):
+        for start, end, key, *rest in self.timeline:
+            if start <= t < end:
+                return rest[0] if rest else default
+        return None
 
     async def recognize(self, wav):
         now = self.clock()
@@ -57,7 +63,7 @@ class FakeShazam:
         while self.clock() < now + self.latency:
             await asyncio.sleep(0)
         key, song_start = self.song_at(now - 0.01)
-        if key is None:
+        if key is None or key == "?":
             return None
         usable = now - max(start, song_start)
         if usable < self.need - 1e-6:
@@ -69,7 +75,7 @@ class FakeShazam:
         return self.durations.get(track.key)
 
 
-def make(timeline, cfg=None, **kw):
+def make(timeline, cfg=None, ambient=0.0, music=0.2, **kw):
     clock = FakeClock()
     cfg = cfg or EngineConfig(tick_seconds=TICK, change_detection=False)
     buf = RingBuffer(SR, 30, clock=clock)
@@ -80,9 +86,11 @@ def make(timeline, cfg=None, **kw):
 
     async def run_until(t_end):
         while clock.t < t_end:
-            key, _ = shz.song_at(clock.t)
             n = int(SR * TICK)
-            chunk = (0.2 * rng.standard_normal(n)).astype(np.float32) if key else np.zeros(n, np.float32)
+            amp = shz.amp_at(clock.t, music)
+            if amp is None:
+                amp = ambient  # ruido de la habitación
+            chunk = (amp * rng.standard_normal(n)).astype(np.float32)
             buf.write(chunk)
             clock.t = round(clock.t + TICK, 6)
             eng.tick()
@@ -196,3 +204,79 @@ def test_ringbuffer_wraps():
     rb.write(np.arange(7, 14, dtype=np.float32))
     assert list(rb.latest(1.0)) == list(range(4, 14))
     assert list(rb.latest(0.3)) == [11, 12, 13]
+
+
+# --- Habitación ruidosa: el ruido de fondo (-40 dBFS) supera silence_db (-50).
+NOISY = dict(ambient=0.01, music=0.2)  # ~ -40 dBFS y ~ -14 dBFS
+
+
+@pytest.mark.asyncio
+async def test_noisy_room_returns_to_clock_when_music_stops():
+    eng, shz, events, clock, run = make([(1.0, 40.0, "a")], **NOISY)
+    await run(40)
+    assert eng.current and eng.current.key == "a"
+    await run(60)
+    assert eng.status == "idle", eng.status
+    assert eng.current is None
+    assert eng.snapshot()["track"] is None
+    idle_at = next(t for t, k, d in events if k == "idle")
+    assert idle_at - 40.0 < 12, idle_at
+
+
+@pytest.mark.asyncio
+async def test_noisy_room_does_not_spam_shazam_while_idle():
+    eng, shz, events, clock, run = make([(1.0, 40.0, "a")], **NOISY)
+    await run(60)
+    calls_before = len(shz.calls)
+    await run(300)
+    assert len(shz.calls) - calls_before <= 1
+
+
+@pytest.mark.asyncio
+async def test_noisy_room_recognizes_music_when_it_starts_again():
+    eng, shz, events, clock, run = make([(1.0, 40.0, "a"), (120.0, 400.0, "b")], **NOISY)
+    await run(140)
+    tb = first_track_time(events, "b")
+    assert tb is not None and tb - 120.0 < 6, tb
+
+
+@pytest.mark.asyncio
+async def test_noisy_room_recognizes_first_song_after_start():
+    # Arranca con la habitación ya ruidosa (sin silencio "real" nunca).
+    eng, shz, events, clock, run = make([(30.0, 400.0, "a")], **NOISY)
+    await run(45)
+    ta = first_track_time(events, "a")
+    assert ta is not None and ta - 30.0 < 6, ta
+
+
+@pytest.mark.asyncio
+async def test_unrecognizable_sound_drops_old_track():
+    # Termina el tema y sigue un sonido fuerte que no es música conocida
+    # (p.ej. la tele): al rato tiene que volver al reloj.
+    tl = [(1.0, 40.0, "a"), (40.0, 400.0, "?")]
+    eng, shz, events, clock, run = make(tl)
+    await run(160)
+    assert eng.current is None and eng.status == "idle"
+
+
+@pytest.mark.asyncio
+async def test_quiet_passage_keeps_track():
+    # Pasaje muy suave (20 dB más bajo) de 4 s en medio del tema: no tiene que
+    # pasar al reloj ni "reconocer" un tema nuevo.
+    tl = [(1.0, 30.0, "a", 0.2), (30.0, 34.0, "a", 0.02), (34.0, 300.0, "a", 0.2)]
+    eng, shz, events, clock, run = make(tl, **NOISY)
+    await run(60)
+    assert eng.status == "playing" and eng.current.key == "a"
+    assert not any(k == "idle" for _, k, _ in events)
+    assert len([1 for _, k, d in events if k == "track" and d.get("new")]) == 1
+
+
+@pytest.mark.asyncio
+async def test_long_soft_passage_keeps_track():
+    # 12 s muy suaves (26 dB bajo la música pero 12 dB sobre el ruido de la
+    # habitación): sigue siendo el tema, no tiene que ir al reloj.
+    tl = [(1.0, 30.0, "a", 0.2), (30.0, 42.0, "a", 0.04), (42.0, 300.0, "a", 0.2)]
+    eng, shz, events, clock, run = make(tl, **NOISY)
+    await run(60)
+    assert not any(k == "idle" for _, k, _ in events)
+    assert eng.status == "playing" and eng.current.key == "a"

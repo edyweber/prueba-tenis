@@ -160,6 +160,14 @@ class Engine:
         self.end_session_started_for: str | None = None
         self.last_change_trigger = -math.inf
         self.level_db = -120.0
+        # Volumen típico de la música que está sonando (para silencio relativo)
+        # y nivel del ruido de fondo en reposo (para detectar que arranca algo).
+        self.music_ref: float | None = None
+        self.ambient_ref: float | None = None
+        self.rise_since: float | None = None
+        # Piso de ruido de la habitación: baja enseguida al mínimo observado y
+        # sube muy despacio (~1.5 dB/min) por si el ambiente se vuelve más ruidoso.
+        self.floor_db: float | None = None
 
         self.change = ChangeDetector(buffer.samplerate)
         self.change._threshold = cfg.change_threshold
@@ -199,17 +207,38 @@ class Engine:
     def tick(self) -> None:
         cfg = self.cfg
         now = self.clock()
-        self.level_db = self.buffer.level_db(0.4)
-        loud = self.level_db > cfg.silence_db
+        level = self.level_db = self.buffer.level_db(0.4)
+        if self.floor_db is None or level < self.floor_db:
+            self.floor_db = level
+        else:
+            self.floor_db += min(0.005, level - self.floor_db)
+        loud = level > cfg.silence_db
+        # Silencio relativo: con un tema sonando, si el nivel cae mucho respecto
+        # de la música y queda cerca del ruido de fondo, es silencio aunque ese
+        # ruido supere silence_db.
+        if (
+            self.status == "playing"
+            and self.music_ref is not None
+            and level < self.music_ref - cfg.relative_drop_db
+            and level < self.floor_db + cfg.floor_margin_db
+        ):
+            loud = False
 
         # --- sonido / silencio
         if loud:
             self.quiet_since = None
             if not self.in_sound:
                 self.in_sound = True
-                log.info("Sonido detectado (%.1f dBFS)", self.level_db)
+                self.rise_since = None
+                log.info("Sonido detectado (%.1f dBFS)", level)
                 self._start_session(now, "onset")
+            elif self.status == "playing":
+                if self.music_ref is not None:
+                    self.music_ref += 0.02 * (level - self.music_ref)  # ~10 s
+            else:
+                self._track_ambient(now, level)
         else:
+            self.rise_since = None
             if self.quiet_since is None:
                 self.quiet_since = now
             quiet = now - self.quiet_since
@@ -221,6 +250,11 @@ class Engine:
                     self._emit("gap")
             if quiet >= cfg.idle_after and self.status != "idle":
                 self._go_idle()
+
+        # --- buscando hace mucho sin reconocer nada: abandonar y mostrar el reloj
+        if self.session is not None and now - self.session.start >= cfg.give_up_after:
+            log.info("No reconozco lo que suena (%.0fs buscando); vuelvo al reloj", now - self.session.start)
+            self._go_idle()
 
         # --- con tema identificado: anticipar fin, detectar cambios, verificar
         if self.status == "playing" and self.in_sound and self.session is None:
@@ -256,13 +290,36 @@ class Engine:
                     s.due.append(now + step)
 
     # --------------------------------------------------------- sesiones
-    def _start_session(self, now: float, reason: str) -> None:
+    def _track_ambient(self, now: float, level: float) -> None:
+        """Sin tema en pantalla y con "sonido" constante (ruido de la
+        habitación, por encima de silence_db): aprender ese nivel de fondo y
+        empezar a buscar solo cuando sube claramente (arrancó la música)."""
+        if self.ambient_ref is None:
+            self.ambient_ref = level
+            return
+        if level > self.ambient_ref + self.cfg.onset_rise_db:
+            if self.rise_since is None:
+                self.rise_since = now
+            elif now - self.rise_since >= 1.0:
+                log.info("Subió el nivel (%.1f → %.1f dBFS)", self.ambient_ref, level)
+                start = self.rise_since
+                self.rise_since = None
+                self.ambient_ref = level
+                self._start_session(now, "level-rise", start=start)
+            return
+        self.rise_since = None
+        # Baja rápido, sube despacio: sigue al piso de ruido.
+        alpha = 0.2 if level < self.ambient_ref else 0.02
+        self.ambient_ref += alpha * (level - self.ambient_ref)
+
+    def _start_session(self, now: float, reason: str, start: float | None = None) -> None:
         self._session_counter += 1
+        start = now if start is None else start
         self.session = Session(
             id=self._session_counter,
-            start=now,
+            start=start,
             reason=reason,
-            due=[now + t for t in self.cfg.attempt_at],
+            due=[max(now, start + t) for t in self.cfg.attempt_at],
         )
         if self.status == "idle":
             self.status = "listening"
@@ -273,8 +330,22 @@ class Engine:
         log.info("Reposo")
         self.status = "idle"
         self.session = None
+        # El tema sale de pantalla (queda en el historial).
+        self.current = None
         self.anchor = None
+        self.music_ref = None
         self.next_verify = math.inf
+        self.verify_misses = 0
+        self.pending_switch = None
+        # Si lo que se oye ahora es ruido de fondo por encima de silence_db,
+        # tomarlo como base: no buscar hasta que el nivel suba (evita consultar
+        # a Shazam una y otra vez con el ruido de la habitación).
+        self.rise_since = None
+        if self.level_db > self.cfg.silence_db:
+            self.in_sound = True
+            self.ambient_ref = self.level_db
+        else:
+            self.ambient_ref = None
         self._emit("idle")
 
     # --------------------------------------------------------- pedidos
@@ -346,6 +417,8 @@ class Engine:
         if match is None:
             if att.kind == "verify" and self.status == "playing" and self.in_sound:
                 self.verify_misses += 1
+                # Confirmar rápido en vez de esperar otra vuelta completa.
+                self.next_verify = min(self.next_verify, self.clock() + 8.0)
                 if self.verify_misses >= 2 and self.session is None:
                     self.verify_misses = 0
                     self._start_session(now, "verify-miss")
@@ -395,6 +468,8 @@ class Engine:
         self.next_verify = self.clock() + self.cfg.verify_every
         self.change.reset()
         self.last_change_trigger = self.clock()
+        self.music_ref = self.buffer.level_db(2.0)
+        self.ambient_ref = None
         self._emit("track", new=True)
         if match.track.duration is None:
             asyncio.ensure_future(self._enrich(match.track))

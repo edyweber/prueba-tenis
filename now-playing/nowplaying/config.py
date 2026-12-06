@@ -23,6 +23,19 @@ class EngineConfig:
     # Nivel (dBFS) por debajo del cual consideramos que hay silencio.
     # Usá `python -m nowplaying levels` para calibrarlo con tu equipo.
     silence_db: float = -50.0
+    # Silencio relativo: si el nivel cae esta cantidad de dB por debajo del
+    # volumen al que venía sonando la música, cuenta como silencio aunque el
+    # ruido de la habitación esté por encima de silence_db.
+    relative_drop_db: float = 15.0
+    # ...y además tiene que quedar a menos de estos dB del ruido de fondo de
+    # la habitación (así un pasaje suave de un tema no cuenta como silencio).
+    floor_margin_db: float = 6.0
+    # En reposo con ruido de fondo: arrancar a buscar cuando el nivel sube
+    # esta cantidad de dB sobre ese ruido (y se sostiene 1 s).
+    onset_rise_db: float = 8.0
+    # Si no reconoce nada en este tiempo, deja de buscar, saca el tema de la
+    # pantalla y vuelve al reloj.
+    give_up_after: float = 45.0
     # Silencio mínimo para considerar que terminó un tema (surco entre temas).
     gap_seconds: float = 1.5
     # Silencio tras el cual la pantalla deja el tema y pasa al reloj. Más que
