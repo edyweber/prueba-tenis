@@ -10,6 +10,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from .config import DisplayConfig
 from .engine import Engine
 from .history import History
 
@@ -38,8 +39,25 @@ def _with_wallclock(data: dict) -> dict:
     return data
 
 
-def build_app(engine: Engine, hub: Hub, history: History) -> web.Application:
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+
+
+def idle_images(display: DisplayConfig) -> list[Path]:
+    """Imágenes de reposo: un archivo, o las de una carpeta (orden alfabético)."""
+    if not display.idle_image:
+        return []
+    p = Path(display.idle_image).expanduser()
+    if p.is_file():
+        return [p]
+    if p.is_dir():
+        return sorted(f for f in p.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_EXT)
+    log.warning("idle_image no existe: %s", p)
+    return []
+
+
+def build_app(engine: Engine, hub: Hub, history: History, display: DisplayConfig | None = None) -> web.Application:
     app = web.Application()
+    display = display or DisplayConfig()
 
     async def index(_req):
         return web.FileResponse(STATIC / "index.html")
@@ -71,7 +89,27 @@ def build_app(engine: Engine, hub: Hub, history: History) -> web.Application:
             hub.queues.discard(q)
         return resp
 
+    async def display_info(_req):
+        # Se vuelve a leer la carpeta en cada pedido: se pueden agregar fotos
+        # sin reiniciar. La pantalla pide solo por índice (no por ruta).
+        imgs = idle_images(display)
+        stamp = int(max((f.stat().st_mtime for f in imgs), default=0))
+        return web.json_response({
+            "images": [f"/idle-image/{i}?v={stamp}" for i in range(len(imgs))],
+            "slide_seconds": display.slide_seconds,
+            "show_recent": display.show_recent,
+        })
+
+    async def idle_image(req):
+        imgs = idle_images(display)
+        try:
+            return web.FileResponse(imgs[int(req.match_info["n"])])
+        except (ValueError, IndexError):
+            raise web.HTTPNotFound()
+
     app.router.add_get("/", index)
+    app.router.add_get("/api/display", display_info)
+    app.router.add_get("/idle-image/{n}", idle_image)
     app.router.add_get("/api/state", state)
     app.router.add_get("/api/history", hist)
     app.router.add_get("/events", events)

@@ -105,7 +105,9 @@ sin `--demo` se prueba el reconocimiento de punta a punta. Tests:
 | `engine.verify_every` | verificación periódica con un tema en pantalla |
 | `engine.change_threshold` | sensibilidad del detector de cambio de timbre (subilo si dispara de más) |
 | `engine.max_skew` | rechaza coincidencias dudosas; 0.02 tolera un tocadiscos levemente fuera de velocidad |
-| `engine.idle_after` | tras cuánto silencio pasa a reloj + "Sonó recién" |
+| `engine.idle_after` | segundos de silencio hasta sacar el tema y mostrar el reloj (por defecto 8) |
+| `display.idle_image` | imagen o carpeta de fotos de fondo cuando no suena nada (rotan cada `display.slide_seconds`) |
+| `display.show_recent` | mostrar o no "Sonó recién" debajo del reloj |
 
 ## Cómo está armado
 

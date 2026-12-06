@@ -25,8 +25,9 @@ class EngineConfig:
     silence_db: float = -50.0
     # Silencio mínimo para considerar que terminó un tema (surco entre temas).
     gap_seconds: float = 1.5
-    # Silencio tras el cual la pantalla pasa a modo reposo.
-    idle_after: float = 45.0
+    # Silencio tras el cual la pantalla deja el tema y pasa al reloj. Más que
+    # la pausa entre temas de un vinilo (2-4 s) para que no parpadee.
+    idle_after: float = 8.0
     # Cuándo disparar intentos (segundos después de detectar música). Los
     # intentos se superponen: el primero que acierta gana.
     attempt_at: tuple[float, ...] = (3.0, 5.0, 8.0, 12.0)
@@ -70,11 +71,21 @@ class ServerConfig:
 
 
 @dataclass
+class DisplayConfig:
+    # Imagen (archivo) o carpeta de imágenes para mostrar de fondo cuando no
+    # suena nada. Vacío = solo el reloj.
+    idle_image: str = ""
+    slide_seconds: float = 30.0  # con una carpeta: cada cuánto cambia la foto
+    show_recent: bool = True  # mostrar "Sonó recién" debajo del reloj
+
+
+@dataclass
 class Config:
     audio: AudioConfig = field(default_factory=AudioConfig)
     engine: EngineConfig = field(default_factory=EngineConfig)
     recognizer: RecognizerConfig = field(default_factory=RecognizerConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
+    display: DisplayConfig = field(default_factory=DisplayConfig)
 
 
 def _apply(obj, data: dict) -> None:

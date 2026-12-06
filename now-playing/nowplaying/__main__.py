@@ -69,7 +69,7 @@ async def run(args) -> None:
     history = History(cfg.server.history_db)
     engine = Engine(cfg.engine, buf, recognizer, on_event=make_event_handler(hub, history))
 
-    app = build_app(engine, hub, history)
+    app = build_app(engine, hub, history, cfg.display)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, cfg.server.host, cfg.server.port)

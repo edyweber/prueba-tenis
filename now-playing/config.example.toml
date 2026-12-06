@@ -12,8 +12,8 @@ samplerate = 44100
 silence_db = -50.0
 # Silencio que separa dos temas (surco entre temas del vinilo).
 gap_seconds = 1.5
-# Tras cuánto silencio la pantalla pasa a reloj + historial.
-idle_after = 45.0
+# Segundos de silencio hasta sacar el tema y mostrar el reloj.
+idle_after = 8.0
 # Intentos superpuestos (segundos desde que empieza a sonar).
 attempt_at = [3.0, 5.0, 8.0, 12.0]
 # Verificación periódica con un tema en pantalla (para música sin silencios).
@@ -32,3 +32,11 @@ fetch_duration = true
 
 [server]
 port = 8080
+
+[display]
+# Fondo cuando no suena nada: una imagen o una carpeta de imágenes (rotan).
+# Vacío = solo el reloj grande.
+# idle_image = "/home/fraga/Pictures/fondos"
+slide_seconds = 30.0
+# Mostrar "Sonó recién" debajo del reloj.
+show_recent = true

@@ -140,6 +140,47 @@ function connect() {
   es.onerror = () => ($("offline").hidden = false); // EventSource reconecta solo
 }
 
+// ---------- Fotos de reposo ----------
+let photos = [];
+let photoIdx = -1;
+let photoTimer = null;
+let photoFront = $("ph1");
+let photoBack = $("ph2");
+
+async function nextPhoto() {
+  if (!photos.length) return;
+  photoIdx = (photoIdx + 1) % photos.length;
+  const url = photos[photoIdx];
+  if (!(await preload(url))) return;
+  photoBack.src = url;
+  photoBack.classList.add("on");
+  photoFront.classList.remove("on");
+  [photoFront, photoBack] = [photoBack, photoFront];
+}
+
+async function loadDisplay() {
+  try {
+    const d = await (await fetch("/api/display")).json();
+    body.classList.toggle("no-recent", !d.show_recent);
+    const changed = JSON.stringify(d.images) !== JSON.stringify(photos);
+    photos = d.images;
+    body.classList.toggle("has-photos", photos.length > 0);
+    if (changed) {
+      photoIdx = -1;
+      clearInterval(photoTimer);
+      if (photos.length) {
+        nextPhoto();
+        if (photos.length > 1) photoTimer = setInterval(nextPhoto, Math.max(5, d.slide_seconds) * 1000);
+      }
+    }
+  } catch (e) {
+    /* servicio reiniciando: se reintenta en la próxima vuelta */
+  }
+}
+
+loadDisplay();
+setInterval(loadDisplay, 5 * 60 * 1000); // ver fotos nuevas en la carpeta
+
 tickClock();
 setInterval(tickClock, 1000);
 setInterval(tickProgress, 500);

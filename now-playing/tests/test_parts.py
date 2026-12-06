@@ -70,3 +70,16 @@ def test_change_detector():
     # Cambia el timbre: dispara en pocos ticks.
     fired = [det.update(_sig("high", sr, 2.0, rng), 12 + i * 0.2, True) for i in range(10)]
     assert any(fired)
+
+
+def test_idle_images(tmp_path):
+    from nowplaying.config import DisplayConfig
+    from nowplaying.server import idle_images
+
+    (tmp_path / "b.jpg").write_bytes(b"x")
+    (tmp_path / "a.PNG").write_bytes(b"x")
+    (tmp_path / "notas.txt").write_text("x")
+    assert [p.name for p in idle_images(DisplayConfig(idle_image=str(tmp_path)))] == ["a.PNG", "b.jpg"]
+    assert idle_images(DisplayConfig(idle_image=str(tmp_path / "b.jpg")))[0].name == "b.jpg"
+    assert idle_images(DisplayConfig()) == []
+    assert idle_images(DisplayConfig(idle_image=str(tmp_path / "no-existe"))) == []
