@@ -71,7 +71,7 @@ servicio y configura Chromium en modo kiosco al iniciar el escritorio.
 Logs en vivo (muestra cuánto tarda cada reconocimiento):
 
 ```bash
-journalctl --user -u now-playing -f
+sudo journalctl _SYSTEMD_USER_UNIT=now-playing.service -f
 ```
 
 La pantalla también se puede ver desde cualquier navegador de la red en

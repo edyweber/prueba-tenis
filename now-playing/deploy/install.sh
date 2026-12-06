@@ -42,4 +42,4 @@ echo "  1) .venv/bin/python -m nowplaying devices                   # elegir mic
 echo "  2) .venv/bin/python -m nowplaying -c config.toml levels     # calibrar silence_db"
 echo "  3) nano config.toml"
 echo "     systemctl --user restart now-playing"
-echo "  Logs: journalctl --user -u now-playing -f"
+echo "  Logs: sudo journalctl _SYSTEMD_USER_UNIT=now-playing.service -f"
