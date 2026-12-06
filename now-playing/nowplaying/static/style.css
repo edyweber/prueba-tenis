@@ -110,8 +110,8 @@ main {
   display: flex; flex-direction: column; justify-content: center;
   padding-left: 8vw;
 }
-#clock { font-size: 22vmin; font-weight: 200; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1; }
-#date { font-size: 4vmin; color: var(--fg-dim); margin-top: 1vmin; }
+#clock { font-size: min(38vmin, 32vw); font-weight: 200; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1; }
+#date { font-size: min(7vmin, 6vw); color: var(--fg-dim); margin-top: 1vmin; }
 #recent { margin-top: 6vmin; }
 #recent h3 { font-size: 2.6vmin; text-transform: uppercase; letter-spacing: 0.15em; color: var(--fg-faint); font-weight: 600; margin-bottom: 2vmin; }
 #recent-list { list-style: none; display: grid; gap: 1.6vmin; }

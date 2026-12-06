@@ -55,8 +55,19 @@ def idle_images(display: DisplayConfig) -> list[Path]:
     return []
 
 
+@web.middleware
+async def no_stale_cache(request, handler):
+    """La pantalla siempre pregunta si hay una versión nueva de la página, el
+    CSS y el JS (si no cambió, el servidor responde "304" y no se baja de
+    nuevo). Así una recarga común o un reinicio muestran los cambios."""
+    resp = await handler(request)
+    if request.path == "/" or request.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
 def build_app(engine: Engine, hub: Hub, history: History, display: DisplayConfig | None = None) -> web.Application:
-    app = web.Application()
+    app = web.Application(middlewares=[no_stale_cache])
     display = display or DisplayConfig()
 
     async def index(_req):

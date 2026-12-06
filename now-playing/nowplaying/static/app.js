@@ -71,7 +71,7 @@ function render() {
 function renderHistory(items) {
   const ol = $("recent-list");
   ol.innerHTML = "";
-  for (const t of items.slice(0, 5)) {
+  for (const t of items.slice(0, 3)) {
     const li = document.createElement("li");
     const img = document.createElement("img");
     if (t.cover_url) img.src = t.cover_url;
