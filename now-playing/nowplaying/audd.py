@@ -120,7 +120,33 @@ class AudDRecognizer:
         log.info("Consulta a AudD (hoy %d de %d; total %d)", self.usage["today"], self.daily_limit, self.usage["total"])
         async with self._session.post(API_URL, data=form) as r:
             data = await r.json(content_type=None)
-        return parse_audd(data if isinstance(data, dict) else {})
+        match = parse_audd(data if isinstance(data, dict) else {})
+        if match is not None and (not match.track.cover_url or not match.track.duration):
+            await self._itunes_fill(match.track)
+        return match
+
+    async def _itunes_fill(self, track: Track) -> None:
+        """AudD a veces no trae tapa: buscarla en iTunes (gratis) por artista y tema."""
+        try:
+            params = {"term": f"{track.artist} {track.title}", "entity": "song", "limit": "5"}
+            async with self._session.get("https://itunes.apple.com/search", params=params) as r:
+                data = await r.json(content_type=None)
+            results = (data or {}).get("results") or []
+        except Exception as e:  # noqa: BLE001 - dato opcional
+            log.debug("Búsqueda en iTunes falló: %s", e)
+            return
+        best = pick_itunes(results, track)
+        if best is None:
+            log.info("iTunes no tiene la tapa de %s — %s", track.artist, track.title)
+            return
+        if not track.cover_url and best.get("artworkUrl100"):
+            track.cover_url = _bigger_art(best["artworkUrl100"])
+        if not track.duration and best.get("trackTimeMillis"):
+            track.duration = best["trackTimeMillis"] / 1000.0
+        if not track.album:
+            track.album = best.get("collectionName")
+        if not track.apple_id and best.get("trackId"):
+            track.apple_id = str(best["trackId"])
 
     async def duration_for(self, track: Track) -> float | None:
         return track.duration
@@ -137,6 +163,15 @@ def _norm(s: str | None) -> str:
     s = "".join(c for c in s if not unicodedata.combining(c))
     s = re.sub(r"\(.*?\)|\[.*?\]| - .*$", "", s)  # (Remastered), - Live, etc.
     return re.sub(r"[^a-z0-9]+", "", s)
+
+
+def pick_itunes(results: list, track: Track) -> dict | None:
+    """El resultado de iTunes que corresponde al tema (mismo título y artista)."""
+    for r in results:
+        cand = Track(key="", title=r.get("trackName") or "", artist=r.get("artistName") or "")
+        if same_song(cand, Track(key="x", title=track.title, artist=track.artist)):
+            return r
+    return None
 
 
 def same_song(a: Track, b: Track) -> bool:

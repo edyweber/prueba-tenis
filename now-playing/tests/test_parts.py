@@ -126,3 +126,16 @@ def test_parse_audd_and_same_song():
     shz = Track(key="999", title="Red Sky (Remastered)", artist="Pat Metheny Group")
     assert same_song(m.track, shz)
     assert not same_song(m.track, Track(key="1", title="Look Ahead", artist="Pat Metheny"))
+
+
+def test_pick_itunes_matches_title_and_artist():
+    from nowplaying.audd import pick_itunes
+    from nowplaying.recognizer import Track
+
+    results = [
+        {"trackName": "Otra", "artistName": "Pat Metheny Group", "artworkUrl100": "x/100x100bb.jpg"},
+        {"trackName": "Red Sky", "artistName": "Pat Metheny Group", "artworkUrl100": "y/100x100bb.jpg"},
+    ]
+    best = pick_itunes(results, Track(key="audd:1", title="Red Sky", artist="Pat Metheny Group"))
+    assert best["artworkUrl100"].startswith("y/")
+    assert pick_itunes(results[:1], Track(key="a", title="Red Sky", artist="Pat Metheny")) is None
