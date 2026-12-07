@@ -384,7 +384,8 @@ async def test_shazam_info_reports_misses():
 
 @pytest.mark.asyncio
 async def test_shazam_info_reports_rate_limit_countdown():
-    eng, shz, events, clock, run = make([(1.0, 400.0, "a")])
+    cfg = EngineConfig(tick_seconds=TICK, change_detection=False, rate_limit_backoff=15.0)
+    eng, shz, events, clock, run = make([(1.0, 400.0, "a")], cfg=cfg)
     shz.rate_limit_windows = [(0.0, 10.0)]
     await run(5)
     z = eng.shazam_info()
@@ -405,3 +406,62 @@ async def test_shazam_info_reports_network_error():
     shz.recognize = boom
     await run(6)
     assert eng.shazam_info()["result"] == "error"
+
+
+# --- Del log real (Pat Metheny, 7/12): Shazam bloqueando y búsquedas que se
+#     reiniciaban con cada subida de volumen.
+
+
+def _calls_in_any_minute(calls):
+    times = [t for t, _ in calls]
+    return max((sum(1 for u in times if t <= u < t + 60) for t in times), default=0)
+
+
+@pytest.mark.asyncio
+async def test_volume_swings_do_not_restart_search_and_spam():
+    # Música que Shazam no reconoce y cuyo volumen sube y baja 12 dB cada 4 s
+    # (dinámica de jazz), sobre el ruido de una habitación.
+    tl = []
+    t = 1.0
+    while t < 400:
+        tl.append((t, t + 4.0, "?", 0.05 if int(t) % 8 < 4 else 0.2))
+        t += 4.0
+    eng, shz, events, clock, run = make(tl, **NOISY)
+    await run(400)
+    assert _calls_in_any_minute(shz.calls) <= 7, _calls_in_any_minute(shz.calls)
+
+
+@pytest.mark.asyncio
+async def test_blocked_by_shazam_does_not_give_up_without_answers():
+    # Shazam bloqueado los primeros 150 s: sin ninguna respuesta real, no
+    # tiene que "rendirse"; cuando vuelve a responder, reconoce el tema.
+    eng, shz, events, clock, run = make([(1.0, 600.0, "a")])
+    shz.rate_limit_windows = [(0.0, 150.0)]
+    await run(300)
+    assert eng.current is not None and eng.current.key == "a"
+    assert not any(k == "idle" for _, k, _ in events), [(t, k) for t, k, _ in events if k == "idle"]
+
+
+@pytest.mark.asyncio
+async def test_blocked_while_playing_keeps_track():
+    # Tema en pantalla, termina (duración conocida) y Shazam bloqueado 4 min:
+    # sin respuestas, no se puede afirmar que el tema cambió; no ir al reloj.
+    tl = [(1.0, 41.0, "a"), (41.0, 600.0, "b")]
+    eng, shz, events, clock, run = make(tl, durations={"a": 40.0})
+    shz.rate_limit_windows = [(38.0, 280.0)]
+    await run(279)
+    assert not any(k == "idle" for _, k, _ in events), [(t, k) for t, k, _ in events if k == "idle"]
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_backoff_grows_and_does_not_reset_on_one_answer():
+    eng, shz, events, clock, run = make([(1.0, 900.0, "?")])
+    shz.rate_limit_windows = [(3.0, 5.0), (70.0, 100.0)]
+    await run(5)
+    first = eng.shazam_info()["retry_in"]
+    await run(65)
+    assert eng.stats["misses"] >= 1  # Shazam respondió entre medio
+    await run(85)
+    # tras una sola respuesta buena, la siguiente espera no vuelve al mínimo
+    second = eng.shazam_info()["retry_in"]
+    assert first >= 55 and second > first, (first, second)

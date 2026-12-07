@@ -101,7 +101,9 @@ sin `--demo` se prueba el reconocimiento de punta a punta. Tests:
 |---|---|
 | `engine.silence_db` | umbral de silencio (calibrar con `levels`) |
 | `engine.relative_drop_db` / `engine.floor_margin_db` | silencio relativo: aunque haya ruido de fondo, cuenta como silencio si el nivel cae 15 dB respecto de la música y queda cerca del ruido de la habitación |
-| `engine.give_up_after` | sin tema en pantalla: si no reconoce nada en este tiempo, deja de buscar (45 s) |
+| `engine.give_up_after` | sin tema en pantalla: si no reconoce nada en este tiempo, deja de buscar (45 s), siempre que Shazam haya contestado "no lo conozco" al menos `give_up_misses` veces (4); si Shazam está bloqueando, no se rinde |
+| `engine.request_burst` / `engine.requests_per_minute` | presupuesto de consultas a Shazam: hasta 3 seguidas al arrancar un tema y en promedio 4 por minuto. Si Shazam bloquea seguido, bajá `requests_per_minute` |
+| `engine.rate_limit_backoff` / `engine.rate_limit_max` | espera cuando Shazam bloquea: 60 s, se duplica si vuelve a bloquear (hasta 600 s) y baja a la mitad cada 5 min sin bloqueos |
 | `engine.lost_after` | con un tema en pantalla que ya no se puede confirmar y sin silencio (p.ej. sigue la tele): lo saca tras este tiempo (180 s; antes si se conoce la duración) |
 | `engine.idle_probe_every` | en reposo pero con música sonando (p.ej. después de un tema que Shazam no reconoció): reintenta cada N s (30) |
 | `engine.gap_seconds` | silencio mínimo entre temas (vinilo: 1–2 s) |

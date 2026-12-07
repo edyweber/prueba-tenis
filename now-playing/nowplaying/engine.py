@@ -62,7 +62,7 @@ class Session:
     reason: str
     due: list[float] = field(default_factory=list)  # tiempos absolutos
     attempts: int = 0
-    blocked: float = 0.0  # segundos en que Shazam no dejaba preguntar
+    misses: int = 0  # respuestas reales "no lo conozco" en esta búsqueda
 
 
 class ChangeDetector:
@@ -181,6 +181,12 @@ class Engine:
         # Pedidos a Shazam: espera ante límites (se duplica si insiste) y
         # verificaciones que se espacian mientras el tema se sigue confirmando.
         self.rate_backoff = cfg.rate_limit_backoff
+        self.last_limited = float("-inf")
+        self.tokens = float(cfg.request_burst)
+        self.tokens_at = clock()
+        # Respuestas reales "no lo conozco" desde la última confirmación del
+        # tema en pantalla (el tiempo bloqueado por Shazam no cuenta).
+        self.misses_since_confirm = 0
         self.verify_streak = 0
         self.last_change_dist = 0.0
         self.next_probe = math.inf
@@ -298,7 +304,11 @@ class Engine:
                 self._go_idle()
 
         # --- buscando hace mucho sin reconocer nada
-        if self.session is not None and now - self.session.start - self.session.blocked >= cfg.give_up_after:
+        if (
+            self.session is not None
+            and now - self.session.start >= cfg.give_up_after
+            and self.session.misses >= cfg.give_up_misses
+        ):
             if self.status == "playing":
                 # El tema puede seguir sonando (parte que Shazam no reconoce):
                 # dejar de buscar, pero NO sacarlo de pantalla por esto.
@@ -314,7 +324,8 @@ class Engine:
             pos = self.position()
             dur = self.current.duration if self.current else None
             past_end = dur is not None and pos is not None and pos > dur + 30.0
-            if (past_end and unconfirmed > 30.0) or unconfirmed > cfg.lost_after:
+            misses = self.misses_since_confirm
+            if (past_end and unconfirmed > 30.0 and misses >= 2) or (unconfirmed > cfg.lost_after and misses >= 3):
                 log.info("El tema ya no se confirma (%.0fs); vuelvo al reloj", unconfirmed)
                 self._go_idle()
 
@@ -374,11 +385,14 @@ class Engine:
             if self.rise_since is None:
                 self.rise_since = now
             elif now - self.rise_since >= 1.0:
-                log.info("Subió el nivel (%.1f → %.1f dBFS)", self.ambient_ref, level)
                 start = self.rise_since
                 self.rise_since = None
                 self.ambient_ref = level
-                self._start_session(now, "level-rise", start=start)
+                # Si ya está buscando, no reiniciar: la música con dinámica
+                # (sube y baja) reiniciaba la búsqueda una y otra vez.
+                if self.session is None:
+                    log.info("Subió el nivel (%.1f → %.1f dBFS)", self.ambient_ref, level)
+                    self._start_session(now, "level-rise", start=start)
             return
         self.rise_since = None
         # Baja rápido, sube despacio: sigue al piso de ruido.
@@ -424,11 +438,20 @@ class Engine:
         self._emit("idle")
 
     # --------------------------------------------------------- pedidos
+    def _refill(self, now: float) -> None:
+        if now < self.tokens_at:
+            return
+        rate = self.cfg.requests_per_minute / 60.0
+        self.tokens = min(float(self.cfg.request_burst), self.tokens + (now - self.tokens_at) * rate)
+        self.tokens_at = now
+
     def _can_request(self, now: float) -> bool:
+        self._refill(now)
         return (
             len(self.inflight) < self.cfg.max_inflight
             and now - self.last_request >= self.cfg.min_request_interval
             and now >= self.backoff_until
+            and self.tokens >= 1.0
         )
 
     def _launch(self, now: float, kind: str, window: float) -> bool:
@@ -450,6 +473,7 @@ class Engine:
         if self.session and kind == "session":
             self.session.attempts += 1
         self.last_request = now
+        self.tokens -= 1.0
         self.stats["requests"] += 1
         wav = to_wav_bytes(samples, self.buffer.samplerate)
         att.task = asyncio.ensure_future(self._run_attempt(att, wav))
@@ -475,7 +499,11 @@ class Engine:
         if error is not None:
             self.stats["errors"] += 1
             return
-        self.rate_backoff = self.cfg.rate_limit_backoff  # Shazam volvió a responder
+        # Shazam responde: bajar la espera a la mitad por cada 5 min sin bloqueos.
+        now = self.clock()
+        if now - self.last_limited >= 300.0 and self.rate_backoff > self.cfg.rate_limit_backoff:
+            self.rate_backoff = max(self.cfg.rate_limit_backoff, self.rate_backoff / 2)
+            self.last_limited = now
         doubtful = False
         if match is not None and self._max_skew is not None and match.skew > self._max_skew:
             log.info("Descarto coincidencia dudosa: %s (skew %.3f)", match.track.title, match.skew)
@@ -496,13 +524,12 @@ class Engine:
         if now < self.backoff_until:
             return  # otro pedido en vuelo ya disparó esta espera
         wait = self.rate_backoff
+        self.last_limited = now
         self.backoff_until = now + wait
-        self.rate_backoff = min(self.rate_backoff * 2, 300.0)
-        # El tiempo en que no se puede preguntar no cuenta como "no reconozco".
-        if self.session is not None:
-            self.session.blocked += wait
-        if self.last_confirmed is not None:
-            self.last_confirmed += wait
+        self.rate_backoff = min(self.rate_backoff * 2, self.cfg.rate_limit_max)
+        # Al terminar la espera: una consulta enseguida y después de a poco.
+        self.tokens = 1.0
+        self.tokens_at = self.backoff_until
         log.warning("Shazam limitó los pedidos; espero %.0fs", wait)
 
     def _handle_result(self, att: Attempt, match: Match | None) -> None:
@@ -510,6 +537,10 @@ class Engine:
         same = match is not None and self.current is not None and match.track.key == self.current.key
 
         if match is None:
+            if self.session is not None and att.kind == "session" and att.session == self.session.id:
+                self.session.misses += 1
+            if self.status == "playing":
+                self.misses_since_confirm += 1
             if att.kind == "verify" and self.status == "playing" and self.in_sound:
                 self.verify_streak = 0
                 self.verify_misses += 1
@@ -524,6 +555,7 @@ class Engine:
             pos_before = self.position()
             self._refresh_anchor(att, match)
             self.last_confirmed = now
+            self.misses_since_confirm = 0
             dur = self.current.duration
             if dur is not None and pos_before is not None and pos_before > dur + 1.0:
                 # Sigue sonando después del final previsto: la duración de
@@ -584,6 +616,7 @@ class Engine:
         self.music_ref = self.buffer.level_db(2.0)
         self.ambient_ref = None
         self.last_confirmed = self.clock()
+        self.misses_since_confirm = 0
         self.verify_streak = 0
         self.change._threshold = self.cfg.change_threshold
         self.next_probe = math.inf

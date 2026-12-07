@@ -36,6 +36,9 @@ class EngineConfig:
     # Sin tema en pantalla: si no reconoce nada en este tiempo, deja de buscar
     # y vuelve al reloj. (Con un tema en pantalla solo deja de buscar.)
     give_up_after: float = 45.0
+    # ...y además tiene que haber recibido esta cantidad de respuestas reales
+    # "no lo conozco" de Shazam (si Shazam está bloqueado, no se rinde).
+    give_up_misses: int = 4
     # Con un tema en pantalla que no se puede volver a confirmar y sin silencio
     # (p.ej. después del tema sigue la tele): sacarlo tras este tiempo. Si se
     # conoce la duración, lo saca antes: 15 s después del final previsto.
@@ -67,7 +70,15 @@ class EngineConfig:
     # Límite de pedidos a Shazam.
     max_inflight: int = 2
     min_request_interval: float = 1.0
-    rate_limit_backoff: float = 20.0
+    # Presupuesto de consultas: hasta `request_burst` seguidas (para reconocer
+    # rápido cuando arranca un tema) y en promedio no más de
+    # `requests_per_minute`. Shazam bloquea si se le pregunta mucho.
+    request_burst: int = 3
+    requests_per_minute: float = 4.0
+    # Espera ante un bloqueo de Shazam: arranca acá, se duplica si vuelve a
+    # bloquear (hasta rate_limit_max) y baja a la mitad con cada respuesta buena.
+    rate_limit_backoff: float = 60.0
+    rate_limit_max: float = 600.0
     # Rechazar coincidencias con desfase de velocidad mayor (fracción).
     # 0.02 tolera tocadiscos un poco descalibrados; None = aceptar todo.
     max_skew: float | None = 0.02
