@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import logging
 import time
+from pathlib import Path
 
 from aiohttp import web
 
@@ -59,15 +60,22 @@ async def run(args) -> None:
             device = int(device)
         capture = MicCapture(buf, device=device, channels=cfg.audio.channels, block_seconds=cfg.audio.block_seconds)
 
+    fallback = None
     if args.demo:
         recognizer = DemoRecognizer()
     else:
         rc = cfg.recognizer
         recognizer = ShazamRecognizer(rc.language, rc.country, rc.timeout_seconds, rc.fetch_duration)
+        if rc.audd_token:
+            from .audd import AudDRecognizer
+
+            usage = str(Path(cfg.server.history_db).expanduser().parent / "audd_usage.json")
+            fallback = AudDRecognizer(rc.audd_token, rc.audd_daily_limit, usage_file=usage)
+            log.info("Respaldo AudD activado (hasta %d consultas por día)", rc.audd_daily_limit)
 
     hub = Hub()
     history = History(cfg.server.history_db)
-    engine = Engine(cfg.engine, buf, recognizer, on_event=make_event_handler(hub, history))
+    engine = Engine(cfg.engine, buf, recognizer, fallback=fallback, on_event=make_event_handler(hub, history))
 
     app = build_app(engine, hub, history, cfg.display)
     runner = web.AppRunner(app)
@@ -82,6 +90,8 @@ async def run(args) -> None:
     finally:
         capture.stop()
         await recognizer.close()
+        if fallback is not None:
+            await fallback.close()
         await runner.cleanup()
 
 

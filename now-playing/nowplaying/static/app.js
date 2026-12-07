@@ -69,7 +69,11 @@ function statusText(s) {
   const z = s.shazam || {};
   const recent = (secs) => z.ago != null && z.ago < secs;
   const missed = z.result === "miss" || z.result === "doubtful";
-  if (z.retry_in > 0) return [`Shazam limitó las consultas · reintento en ${fmt(z.retry_in)}`, "warn"];
+  if (z.retry_in > 0) {
+    if (s.status === "playing" && z.source === "audd") return [`Identificado con AudD · Shazam vuelve en ${fmt(z.retry_in)}`, "warn"];
+    const fb = z.fallback ? " · pregunto a AudD" : "";
+    return [`Shazam limitó las consultas · reintento en ${fmt(z.retry_in)}${fb}`, "warn"];
+  }
   if (z.result === "error" && recent(30)) return ["Sin conexión con Shazam", "error"];
   if (s.searching) {
     if (z.result === "doubtful" && recent(5)) return ["Coincidencia dudosa descartada", "warn"];

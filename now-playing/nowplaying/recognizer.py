@@ -26,6 +26,7 @@ class Track:
     apple_id: str | None = None
     shazam_url: str | None = None
     duration: float | None = None  # segundos, si se conoce
+    source: str = "shazam"  # "shazam" | "audd"
 
     def to_dict(self) -> dict:
         return asdict(self)

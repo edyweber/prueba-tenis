@@ -79,6 +79,13 @@ class EngineConfig:
     # bloquear (hasta rate_limit_max) y baja a la mitad con cada respuesta buena.
     rate_limit_backoff: float = 60.0
     rate_limit_max: float = 600.0
+    # Respaldo (AudD) mientras Shazam bloquea: una consulta por búsqueda, con
+    # al menos esta cantidad de segundos de audio, y nunca más seguido que
+    # fallback_min_interval. Con música sin reconocer en reposo: cada
+    # fallback_probe_every segundos como mucho.
+    fallback_after: float = 8.0
+    fallback_min_interval: float = 60.0
+    fallback_probe_every: float = 300.0
     # Rechazar coincidencias con desfase de velocidad mayor (fracción).
     # 0.02 tolera tocadiscos un poco descalibrados; None = aceptar todo.
     max_skew: float | None = 0.02
@@ -92,6 +99,9 @@ class RecognizerConfig:
     # Buscar duración del tema en iTunes (permite barra de progreso y
     # adelantarse al final del tema).
     fetch_duration: bool = True
+    # Respaldo cuando Shazam bloquea: clave de https://audd.io (vacío = no usar).
+    audd_token: str = ""
+    audd_daily_limit: int = 25  # tope de consultas a AudD por día
 
 
 @dataclass

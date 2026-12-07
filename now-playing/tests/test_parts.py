@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 import numpy as np
 
 from nowplaying.config import load_config
@@ -103,3 +104,25 @@ def test_change_detector_ignores_brief_spikes():
         fired.append(det.update(_sig(kind, sr, 2.0, rng), t, True))
         t += 0.2
     assert not any(fired)
+
+
+def test_parse_audd_and_same_song():
+    from nowplaying.audd import AudDUnavailable, parse_audd, same_song
+    from nowplaying.recognizer import Track
+
+    resp = {"status": "success", "result": {
+        "artist": "Pat Metheny Group", "title": "Red Sky", "album": "First Circle",
+        "release_date": "1984-01-01", "timecode": "01:23", "song_link": "https://lis.tn/x",
+        "apple_music": {"playParams": {"id": "123"}, "durationInMillis": 400000,
+                        "artwork": {"url": "https://is1.mzstatic.com/a/{w}x{h}bb.jpg"}},
+    }}
+    m = parse_audd(resp)
+    assert m.track.title == "Red Sky" and m.track.source == "audd"
+    assert m.offset == 83.0 and m.track.duration == 400.0 and m.track.year == "1984"
+    assert m.track.cover_url == "https://is1.mzstatic.com/a/800x800bb.jpg"
+    assert parse_audd({"status": "success", "result": None}) is None
+    with pytest.raises(AudDUnavailable):
+        parse_audd({"status": "error", "error": {"error_code": 901, "error_message": "limit"}})
+    shz = Track(key="999", title="Red Sky (Remastered)", artist="Pat Metheny Group")
+    assert same_song(m.track, shz)
+    assert not same_song(m.track, Track(key="1", title="Look Ahead", artist="Pat Metheny"))

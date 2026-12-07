@@ -34,6 +34,7 @@ import numpy as np
 
 from .audio import RingBuffer, to_wav_bytes
 from .config import EngineConfig
+from .audd import AudDUnavailable, same_song
 from .recognizer import Match, RateLimited, Track
 
 log = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ class Attempt:
     sample_start: float  # tiempo de reloj del inicio de la muestra
     started: float
     task: asyncio.Task | None = None
+    fallback: bool = False  # consulta al respaldo (AudD) en vez de Shazam
 
 
 @dataclass
@@ -63,6 +65,7 @@ class Session:
     due: list[float] = field(default_factory=list)  # tiempos absolutos
     attempts: int = 0
     misses: int = 0  # respuestas reales "no lo conozco" en esta búsqueda
+    fallback_used: bool = False  # ya se consultó al respaldo en esta búsqueda
 
 
 class ChangeDetector:
@@ -140,12 +143,17 @@ class Engine:
         buffer: RingBuffer,
         recognizer: Recognizer,
         *,
+        fallback: Recognizer | None = None,
         clock: Callable[[], float] = time.monotonic,
         on_event: Callable[[str, dict], None] | None = None,
     ):
         self.cfg = cfg
         self.buffer = buffer
         self.recognizer = recognizer
+        # Respaldo pago (AudD): solo mientras Shazam bloquea, y con cuidado.
+        self.fallback = fallback
+        self.fallback_last = -math.inf
+        self.fallback_off_until = -math.inf
         self.clock = clock
         self.on_event = on_event or (lambda kind, data: None)
 
@@ -217,6 +225,8 @@ class Engine:
             "misses": self.consecutive_misses,
             "attempts": self.session.attempts if self.session else 0,
             "in_sound": self.in_sound,
+            "fallback": self.fallback is not None and now >= self.fallback_off_until,
+            "source": self.current.source if self.current else None,
         }
 
     def _note_result(self, result: str) -> None:
@@ -356,13 +366,24 @@ class Engine:
         if self.status == "idle" and self.session is None and self.in_sound and now >= self.next_probe:
             self.next_probe = now + cfg.idle_probe_every
             if self.floor_db is None or level > self.floor_db + cfg.floor_margin_db + 4.0:
-                if self._launch(now, "probe", cfg.max_window - 2.0):
+                use_fb = now < self.backoff_until and self._fallback_ok(now, cfg.fallback_probe_every)
+                if self._launch(now, "probe", cfg.max_window - 2.0, fallback=use_fb):
                     log.info("Sigue sonando algo (%.1f dBFS); vuelvo a intentar", level)
                 else:
                     self.next_probe = now + 2.0
 
         # --- intentos programados de la sesión activa
         s = self.session
+        if (
+            s is not None
+            and not s.fallback_used
+            and now < self.backoff_until
+            and now - s.start >= cfg.fallback_after
+            and self._fallback_ok(now)
+        ):
+            # Shazam bloqueado y buscando un tema: una consulta a AudD.
+            s.fallback_used = True
+            self._launch(now, "session", min(max(now - s.start, cfg.min_window), cfg.max_window), fallback=True)
         if s is not None and s.due and now >= s.due[0]:
             if self._can_request(now):
                 s.due.pop(0)
@@ -454,8 +475,22 @@ class Engine:
             and self.tokens >= 1.0
         )
 
-    def _launch(self, now: float, kind: str, window: float) -> bool:
-        if not self._can_request(now):
+    def _fallback_ok(self, now: float, interval: float | None = None) -> bool:
+        fb = self.fallback
+        if fb is None or now < self.fallback_off_until:
+            return False
+        if len(self.inflight) >= self.cfg.max_inflight:
+            return False
+        if now - self.fallback_last < (interval if interval is not None else self.cfg.fallback_min_interval):
+            return False
+        available = getattr(fb, "available", None)
+        return available is None or available()
+
+    def _launch(self, now: float, kind: str, window: float, fallback: bool = False) -> bool:
+        if fallback:
+            if not self._fallback_ok(now):
+                return False
+        elif not self._can_request(now):
             return False
         samples = self.buffer.latest(window)
         if len(samples) < self.buffer.samplerate * 1.0:
@@ -469,12 +504,17 @@ class Engine:
             window=real_window,
             sample_start=now - real_window,
             started=now,
+            fallback=fallback,
         )
         if self.session and kind == "session":
             self.session.attempts += 1
-        self.last_request = now
-        self.tokens -= 1.0
-        self.stats["requests"] += 1
+        if fallback:
+            self.fallback_last = now
+            self.stats["fallback"] = self.stats.get("fallback", 0) + 1
+        else:
+            self.last_request = now
+            self.tokens -= 1.0
+            self.stats["requests"] += 1
         wav = to_wav_bytes(samples, self.buffer.samplerate)
         att.task = asyncio.ensure_future(self._run_attempt(att, wav))
         self.inflight[att.id] = att
@@ -485,7 +525,14 @@ class Engine:
         match: Match | None = None
         error: Exception | None = None
         try:
-            match = await self.recognizer.recognize(wav)
+            if att.fallback:
+                match = await self.fallback.recognize(wav)
+            else:
+                match = await self.recognizer.recognize(wav)
+        except AudDUnavailable as e:
+            error = e
+            self.fallback_off_until = self.clock() + 3600.0
+            log.warning("%s; no uso AudD por una hora", e)
         except RateLimited as e:
             error = e
             self._note_result("limited")
@@ -499,9 +546,11 @@ class Engine:
         if error is not None:
             self.stats["errors"] += 1
             return
+        if att.fallback:
+            log.info("AudD (intento #%d) → %s", att.id, f"{match.track.artist} — {match.track.title}" if match else "no lo reconoce")
         # Shazam responde: bajar la espera a la mitad por cada 5 min sin bloqueos.
         now = self.clock()
-        if now - self.last_limited >= 300.0 and self.rate_backoff > self.cfg.rate_limit_backoff:
+        if not att.fallback and now - self.last_limited >= 300.0 and self.rate_backoff > self.cfg.rate_limit_backoff:
             self.rate_backoff = max(self.cfg.rate_limit_backoff, self.rate_backoff / 2)
             self.last_limited = now
         doubtful = False
@@ -541,7 +590,7 @@ class Engine:
 
     def _handle_result(self, att: Attempt, match: Match | None) -> None:
         now = self.clock()
-        same = match is not None and self.current is not None and match.track.key == self.current.key
+        same = match is not None and self.current is not None and same_song(match.track, self.current)
 
         if match is None:
             if self.session is not None and att.kind == "session" and att.session == self.session.id:
@@ -559,6 +608,12 @@ class Engine:
             return
 
         if same:
+            if self.current.source != "shazam" and match.track.source == "shazam":
+                # Shazam volvió y confirma el tema que encontró AudD: usar sus
+                # datos (misma canción, no se agrega al historial de nuevo).
+                match.track.duration = match.track.duration or self.current.duration
+                self.current = match.track
+                self._emit("track")
             pos_before = self.position()
             self._refresh_anchor(att, match)
             self.last_confirmed = now

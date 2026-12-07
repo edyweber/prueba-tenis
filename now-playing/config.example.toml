@@ -29,6 +29,10 @@ language = "es-ES"
 country = "AR"
 timeout_seconds = 8.0
 fetch_duration = true
+# Respaldo cuando Shazam bloquea: clave de https://audd.io (vacío = no usar).
+# Solo se consulta mientras Shazam está bloqueado, una vez por tema.
+audd_token = ""
+audd_daily_limit = 25
 
 [server]
 port = 8080

@@ -482,3 +482,84 @@ async def test_repeated_rate_limit_resets_shazam_connection():
     await run(200)
     assert len(resets) >= 1
     assert eng.current is not None and eng.current.key == "a"
+
+
+# --- Respaldo AudD mientras Shazam bloquea.
+
+
+class FakeAudD:
+    """Reconoce como el Shazam falso pero con claves propias (como AudD)."""
+
+    def __init__(self, shz, daily=25, fail=False):
+        self.shz = shz
+        self.calls = []
+        self.daily = daily
+        self.fail = fail
+
+    def available(self):
+        return len(self.calls) < self.daily
+
+    async def recognize(self, wav):
+        from nowplaying.audd import AudDUnavailable
+
+        now = self.shz.clock()
+        self.calls.append(now)
+        if self.fail:
+            raise AudDUnavailable("AudD: sin saldo")
+        for _ in range(3):
+            await asyncio.sleep(0)
+        key, start = self.shz.song_at(now - 0.01)
+        if key is None or key == "?":
+            return None
+        return Match(track=Track(key="audd:" + key, title=key.upper(), artist="X", source="audd"), offset=0.0)
+
+    async def duration_for(self, track):
+        return None
+
+
+def make_fb(timeline, fail=False, **kw):
+    eng, shz, events, clock, run = make(timeline, **kw)
+    fb = FakeAudD(shz, fail=fail)
+    eng.fallback = fb
+    return eng, shz, fb, events, clock, run
+
+
+@pytest.mark.asyncio
+async def test_audd_recognizes_while_shazam_blocked_and_is_used_sparingly():
+    tl = [(1.0, 300.0, "a"), (303.0, 600.0, "b")]
+    eng, shz, fb, events, clock, run = make_fb(tl)
+    shz.rate_limit_windows = [(0.0, 10_000.0)]
+    await run(600)
+    t_a = first_track_time(events, "audd:a")
+    t_b = first_track_time(events, "audd:b")
+    assert t_a is not None and t_a < 15, t_a
+    assert t_b is not None and t_b < 320, t_b
+    # Un tema por búsqueda: muy pocas consultas pagas en 10 minutos.
+    assert len(fb.calls) <= 4, fb.calls
+
+
+@pytest.mark.asyncio
+async def test_audd_not_used_when_shazam_works():
+    eng, shz, fb, events, clock, run = make_fb([(1.0, 300.0, "a")])
+    await run(300)
+    assert fb.calls == []
+    assert eng.current.key == "a"
+
+
+@pytest.mark.asyncio
+async def test_shazam_confirms_audd_track_without_duplicate():
+    eng, shz, fb, events, clock, run = make_fb([(1.0, 400.0, "a")])
+    shz.rate_limit_windows = [(0.0, 60.0)]
+    await run(300)
+    news = [d["track"]["key"] for t, k, d in events if k == "track" and d.get("new")]
+    assert news == ["audd:a"], news  # una sola entrada en el historial
+    assert eng.current.source == "shazam" and eng.current.key == "a"
+    assert not any(k == "idle" for _, k, _ in events)
+
+
+@pytest.mark.asyncio
+async def test_audd_failure_disables_it_for_a_while():
+    eng, shz, fb, events, clock, run = make_fb([(1.0, 900.0, "?")], fail=True)
+    shz.rate_limit_windows = [(0.0, 10_000.0)]
+    await run(900)
+    assert len(fb.calls) == 1
