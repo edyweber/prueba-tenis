@@ -65,7 +65,7 @@ class Session:
     due: list[float] = field(default_factory=list)  # tiempos absolutos
     attempts: int = 0
     misses: int = 0  # respuestas reales "no lo conozco" en esta búsqueda
-    fallback_used: bool = False  # ya se consultó al respaldo en esta búsqueda
+    fallback_used: int = 0  # consultas al respaldo en esta búsqueda
 
 
 class ChangeDetector:
@@ -154,6 +154,9 @@ class Engine:
         self.fallback = fallback
         self.fallback_last = -math.inf
         self.fallback_off_until = -math.inf
+        # Qué pasó con AudD, para el indicador: "asking" | "match" | "miss" | "off"
+        self.fallback_state: str | None = None
+        self.fallback_state_at = -math.inf
         self.clock = clock
         self.on_event = on_event or (lambda kind, data: None)
 
@@ -225,9 +228,23 @@ class Engine:
             "misses": self.consecutive_misses,
             "attempts": self.session.attempts if self.session else 0,
             "in_sound": self.in_sound,
-            "fallback": self.fallback is not None and now >= self.fallback_off_until,
+            "fallback": self._fallback_info(now),
             "source": self.current.source if self.current else None,
         }
+
+    def _fallback_info(self, now: float) -> str | None:
+        if self.fallback is None:
+            return None
+        if now < self.fallback_off_until:
+            return "off"
+        available = getattr(self.fallback, "available", None)
+        if available is not None and not available():
+            return "off"
+        if any(a.fallback for a in self.inflight.values()):
+            return "asking"
+        if self.fallback_state in ("miss", "match") and now - self.fallback_state_at < 90:
+            return self.fallback_state
+        return "ready"
 
     def _note_result(self, result: str) -> None:
         self.last_result = result
@@ -376,13 +393,13 @@ class Engine:
         s = self.session
         if (
             s is not None
-            and not s.fallback_used
+            and s.fallback_used < cfg.fallback_per_session
             and now < self.backoff_until
             and now - s.start >= cfg.fallback_after
             and self._fallback_ok(now)
         ):
             # Shazam bloqueado y buscando un tema: una consulta a AudD.
-            s.fallback_used = True
+            s.fallback_used += 1
             self._launch(now, "session", min(max(now - s.start, cfg.min_window), cfg.max_window), fallback=True)
         if s is not None and s.due and now >= s.due[0]:
             if self._can_request(now):
@@ -532,6 +549,7 @@ class Engine:
         except AudDUnavailable as e:
             error = e
             self.fallback_off_until = self.clock() + 3600.0
+            self.fallback_state, self.fallback_state_at = "off", self.clock()
             log.warning("%s; no uso AudD por una hora", e)
         except RateLimited as e:
             error = e
@@ -547,6 +565,7 @@ class Engine:
             self.stats["errors"] += 1
             return
         if att.fallback:
+            self.fallback_state, self.fallback_state_at = ("match" if match else "miss"), self.clock()
             log.info("AudD (intento #%d) → %s", att.id, f"{match.track.artist} — {match.track.title}" if match else "no lo reconoce")
         # Shazam responde: bajar la espera a la mitad por cada 5 min sin bloqueos.
         now = self.clock()

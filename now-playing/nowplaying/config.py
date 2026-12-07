@@ -85,6 +85,7 @@ class EngineConfig:
     # fallback_probe_every segundos como mucho.
     fallback_after: float = 8.0
     fallback_min_interval: float = 60.0
+    fallback_per_session: int = 3  # si AudD no lo reconoce, reintentar (1 por minuto)
     fallback_probe_every: float = 300.0
     # Rechazar coincidencias con desfase de velocidad mayor (fracción).
     # 0.02 tolera tocadiscos un poco descalibrados; None = aceptar todo.

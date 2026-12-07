@@ -563,3 +563,14 @@ async def test_audd_failure_disables_it_for_a_while():
     shz.rate_limit_windows = [(0.0, 10_000.0)]
     await run(900)
     assert len(fb.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_audd_retries_in_same_search_after_a_miss():
+    # Al principio AudD no lo reconoce (p.ej. la intro); después sí.
+    tl = [(1.0, 20.0, "?"), (20.0, 400.0, "a")]
+    eng, shz, fb, events, clock, run = make_fb(tl)
+    shz.rate_limit_windows = [(0.0, 10_000.0)]
+    await run(150)
+    assert eng.current is not None and eng.current.key == "audd:a", fb.calls
+    assert len(fb.calls) <= 3
