@@ -83,6 +83,15 @@ def parse_shazam(resp: dict) -> Match | None:
 
 class ShazamRecognizer:
     def __init__(self, language: str = "es-ES", country: str = "AR", timeout: float = 8.0, fetch_duration: bool = True):
+        self.language = language
+        self.country = country
+        self._shazam = self._new_client()
+        self.timeout = timeout
+        self.fetch_duration = fetch_duration
+        self._duration_cache: dict[str, float | None] = {}
+        self._session = None
+
+    def _new_client(self):
         from aiohttp_retry import ExponentialRetry
         from shazamio import Shazam
         from shazamio.client import HTTPClient
@@ -90,12 +99,17 @@ class ShazamRecognizer:
         # shazamio por defecto reintenta hasta 20 veces con esperas de hasta
         # 60 s: eso hace que un intento "colgado" tarde un minuto. Acá
         # preferimos fallar rápido; el motor ya hace intentos superpuestos.
-        self._http = HTTPClient(retry_options=ExponentialRetry(attempts=2, start_timeout=0.3, max_timeout=1.0, statuses={500, 502, 503, 504}))
-        self._shazam = Shazam(language=language, endpoint_country=country, http_client=self._http)
-        self.timeout = timeout
-        self.fetch_duration = fetch_duration
-        self._duration_cache: dict[str, float | None] = {}
-        self._session = None
+        http = HTTPClient(retry_options=ExponentialRetry(attempts=2, start_timeout=0.3, max_timeout=1.0, statuses={500, 502, 503, 504}))
+        return Shazam(language=self.language, endpoint_country=self.country, http_client=http)
+
+    async def reset(self) -> None:
+        """Conexión nueva con Shazam (como al reiniciar la app). Se usa cuando
+        Shazam sigue bloqueando: a veces el bloqueo queda atado a la conexión."""
+        old, self._shazam = self._shazam, self._new_client()
+        try:
+            await old.close()
+        except Exception as e:  # noqa: BLE001
+            log.debug("Cerrar la conexión vieja falló: %s", e)
 
     async def recognize(self, wav: bytes) -> Match | None:
         from shazamio import RateLimited as ShzRateLimited

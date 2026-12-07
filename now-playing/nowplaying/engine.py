@@ -524,6 +524,13 @@ class Engine:
         if now < self.backoff_until:
             return  # otro pedido en vuelo ya disparó esta espera
         wait = self.rate_backoff
+        # Segundo bloqueo seguido: rehacer la conexión con Shazam (reiniciar
+        # la app lo destrabó en la práctica).
+        reset = getattr(self.recognizer, "reset", None)
+        if wait > self.cfg.rate_limit_backoff and reset is not None:
+            log.info("Rehago la conexión con Shazam")
+            self.stats["resets"] = self.stats.get("resets", 0) + 1
+            asyncio.ensure_future(reset())
         self.last_limited = now
         self.backoff_until = now + wait
         self.rate_backoff = min(self.rate_backoff * 2, self.cfg.rate_limit_max)

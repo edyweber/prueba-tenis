@@ -465,3 +465,20 @@ async def test_rate_limit_backoff_grows_and_does_not_reset_on_one_answer():
     # tras una sola respuesta buena, la siguiente espera no vuelve al mínimo
     second = eng.shazam_info()["retry_in"]
     assert first >= 55 and second > first, (first, second)
+
+
+@pytest.mark.asyncio
+async def test_repeated_rate_limit_resets_shazam_connection():
+    eng, shz, events, clock, run = make([(1.0, 900.0, "a")])
+    resets = []
+
+    async def reset():
+        resets.append(clock())
+
+    shz.reset = reset
+    shz.rate_limit_windows = [(0.0, 100.0)]
+    await run(30)
+    assert resets == []  # un solo bloqueo: todavía no
+    await run(200)
+    assert len(resets) >= 1
+    assert eng.current is not None and eng.current.key == "a"
