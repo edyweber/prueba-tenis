@@ -141,5 +141,10 @@ def make_event_handler(hub: Hub, history: History):
 async def level_pump(engine: Engine, hub: Hub, period: float = 0.25) -> None:
     """Nivel de entrada para el vúmetro de la pantalla."""
     while True:
-        hub.publish("level", {"level_db": round(engine.level_db, 1), "status": engine.status, "searching": engine.session is not None})
+        hub.publish("level", {
+            "level_db": round(engine.level_db, 1),
+            "status": engine.status,
+            "searching": engine.session is not None,
+            "shazam": engine.shazam_info(),
+        })
         await asyncio.sleep(period)

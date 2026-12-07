@@ -184,6 +184,11 @@ class Engine:
         self.verify_streak = 0
         self.last_change_dist = 0.0
         self.next_probe = math.inf
+        # Última respuesta de Shazam, para que la pantalla diga qué pasa.
+        # "match" | "miss" | "doubtful" | "limited" | "error"
+        self.last_result: str | None = None
+        self.last_result_at: float | None = None
+        self.consecutive_misses = 0
 
         self.change = ChangeDetector(buffer.samplerate)
         self.change._threshold = cfg.change_threshold
@@ -196,8 +201,29 @@ class Engine:
             return None
         return self.clock() - self.anchor
 
+    def shazam_info(self) -> dict:
+        """Estado de las consultas a Shazam, para el indicador de la pantalla."""
+        now = self.clock()
+        return {
+            "result": self.last_result,
+            "ago": None if self.last_result_at is None else round(now - self.last_result_at, 1),
+            "retry_in": max(0, math.ceil(self.backoff_until - now)) if self.backoff_until > now else 0,
+            "misses": self.consecutive_misses,
+            "attempts": self.session.attempts if self.session else 0,
+            "in_sound": self.in_sound,
+        }
+
+    def _note_result(self, result: str) -> None:
+        self.last_result = result
+        self.last_result_at = self.clock()
+        if result == "match":
+            self.consecutive_misses = 0
+        elif result in ("miss", "doubtful"):
+            self.consecutive_misses += 1
+
     def snapshot(self) -> dict:
         return {
+            "shazam": self.shazam_info(),
             "status": self.status,
             "track": self.current.to_dict() if self.current else None,
             "position": self.position(),
@@ -438,9 +464,11 @@ class Engine:
             match = await self.recognizer.recognize(wav)
         except RateLimited as e:
             error = e
+            self._note_result("limited")
             self._on_rate_limited()
         except Exception as e:  # noqa: BLE001
             error = e
+            self._note_result("error")
             log.warning("Intento #%d falló: %s", att.id, e)
         finally:
             self.inflight.pop(att.id, None)
@@ -448,9 +476,12 @@ class Engine:
             self.stats["errors"] += 1
             return
         self.rate_backoff = self.cfg.rate_limit_backoff  # Shazam volvió a responder
+        doubtful = False
         if match is not None and self._max_skew is not None and match.skew > self._max_skew:
             log.info("Descarto coincidencia dudosa: %s (skew %.3f)", match.track.title, match.skew)
             match = None
+            doubtful = True
+        self._note_result("match" if match is not None else ("doubtful" if doubtful else "miss"))
         took = self.clock() - att.started
         if match is None:
             self.stats["misses"] += 1

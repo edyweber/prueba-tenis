@@ -368,3 +368,40 @@ async def test_verify_requests_slow_down_while_track_keeps_confirming():
     await run(600)
     assert len(shz.calls) <= 10, len(shz.calls)
     assert eng.current.key == "a"
+
+
+
+# --- Estado de Shazam para el indicador de la pantalla.
+
+
+@pytest.mark.asyncio
+async def test_shazam_info_reports_misses():
+    eng, shz, events, clock, run = make([(1.0, 400.0, "?")])
+    await run(12)
+    z = eng.shazam_info()
+    assert z["result"] == "miss" and z["misses"] >= 2 and z["attempts"] >= 2
+
+
+@pytest.mark.asyncio
+async def test_shazam_info_reports_rate_limit_countdown():
+    eng, shz, events, clock, run = make([(1.0, 400.0, "a")])
+    shz.rate_limit_windows = [(0.0, 10.0)]
+    await run(5)
+    z = eng.shazam_info()
+    assert z["result"] == "limited" and 10 <= z["retry_in"] <= 20
+    assert eng.snapshot()["shazam"]["result"] == "limited"
+    await run(40)
+    z = eng.shazam_info()
+    assert z["result"] == "match" and z["retry_in"] == 0 and z["misses"] == 0
+
+
+@pytest.mark.asyncio
+async def test_shazam_info_reports_network_error():
+    eng, shz, events, clock, run = make([(1.0, 400.0, "a")])
+
+    async def boom(wav):
+        raise OSError("Network is unreachable")
+
+    shz.recognize = boom
+    await run(6)
+    assert eng.shazam_info()["result"] == "error"

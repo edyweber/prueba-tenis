@@ -59,13 +59,37 @@ function render() {
   body.classList.toggle("idle", s.status === "idle" || !s.track);
   body.classList.toggle("playing", s.status === "playing");
   body.classList.toggle("searching", !!s.searching);
-  let txt = "En reposo";
-  if (s.searching) txt = s.status === "playing" ? "Escuchando cambio de tema" : "Escuchando";
-  else if (s.status === "playing") txt = "Identificado";
-  else if (s.status === "listening") txt = "Sin coincidencias";
-  $("status-text").textContent = txt;
+  renderStatus();
   if (s.track && s.status !== "idle") showTrack(s.track);
   if (s.history) renderHistory(s.history);
+}
+
+// Texto del indicador de abajo: qué está haciendo y qué respondió Shazam.
+function statusText(s) {
+  const z = s.shazam || {};
+  const recent = (secs) => z.ago != null && z.ago < secs;
+  const missed = z.result === "miss" || z.result === "doubtful";
+  if (z.retry_in > 0) return [`Shazam limitó las consultas · reintento en ${fmt(z.retry_in)}`, "warn"];
+  if (z.result === "error" && recent(30)) return ["Sin conexión con Shazam", "error"];
+  if (s.searching) {
+    if (z.result === "doubtful" && recent(5)) return ["Coincidencia dudosa descartada", "warn"];
+    if (missed && z.misses > 0) return [`Shazam no lo reconoce · intento ${z.attempts}`, "warn"];
+    return [s.status === "playing" ? "Escuchando cambio de tema" : "Escuchando", ""];
+  }
+  if (s.status === "playing") {
+    if (missed && z.misses > 0) return ["Identificado · no se pudo confirmar", "warn"];
+    return ["Identificado", ""];
+  }
+  if (z.in_sound && missed && recent(90)) return ["Shazam no reconoce lo que suena", "warn"];
+  return ["En reposo", ""];
+}
+
+function renderStatus() {
+  const [txt, tone] = statusText(state);
+  const el = $("status");
+  if ($("status-text").textContent !== txt) $("status-text").textContent = txt;
+  el.classList.toggle("warn", tone === "warn");
+  el.classList.toggle("error", tone === "error");
 }
 
 function renderHistory(items) {
@@ -130,11 +154,12 @@ function connect() {
   es.addEventListener("level", (e) => {
     const d = JSON.parse(e.data);
     setLevel(d.level_db);
-    if (d.status !== state.status || d.searching !== state.searching) {
-      state.status = d.status;
-      state.searching = d.searching;
-      render();
-    }
+    const changed = d.status !== state.status || d.searching !== state.searching;
+    state.status = d.status;
+    state.searching = d.searching;
+    state.shazam = d.shazam;
+    if (changed) render();
+    else renderStatus(); // cuenta regresiva y respuestas de Shazam
   });
   es.onopen = () => ($("offline").hidden = true);
   es.onerror = () => ($("offline").hidden = false); // EventSource reconecta solo

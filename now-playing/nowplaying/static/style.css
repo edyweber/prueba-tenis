@@ -138,7 +138,7 @@ body:not(.idle) #idle-view { opacity: 0; pointer-events: none; }
 .meter { display: inline-flex; align-items: flex-end; gap: 0.35vmin; height: 2.4vmin; }
 .meter i { width: 0.45vmin; min-width: 2px; height: 15%; background: currentColor; border-radius: 1px; transition: height 120ms linear; }
 body.searching #status { color: var(--fg); }
-body.searching #status-text::after { content: ""; animation: dots 1.2s steps(4) infinite; }
+body.searching #status:not(.warn):not(.error) #status-text::after { content: ""; animation: dots 1.2s steps(4) infinite; }
 @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
 /* Con un tema en pantalla y sin buscar, el indicador casi desaparece. */
 body.playing:not(.searching) #status { opacity: 0.35; }
@@ -175,3 +175,8 @@ body.has-photos #idle-view { justify-content: flex-end; padding-bottom: 8vmin; }
 body.has-photos #clock, body.has-photos #date, body.has-photos #recent { text-shadow: 0 0.4vmin 2vmin rgba(0,0,0,0.6); }
 body.no-recent #recent { display: none; }
 body.has-photos #recent h3, body.has-photos #recent-list .when { color: var(--fg-dim); }
+
+/* Avisos del indicador: Shazam no reconoce / limitó / sin conexión. */
+body #status.warn, body #status.error { opacity: 1 !important; background: rgba(0,0,0,0.55); }
+body #status.warn, body.searching #status.warn { color: #f2c14e; }
+body #status.error, body.searching #status.error { color: #ff7a6b; }
