@@ -165,9 +165,11 @@ class Engine:
         self.music_ref: float | None = None
         self.ambient_ref: float | None = None
         self.rise_since: float | None = None
-        # Piso de ruido de la habitación: baja enseguida al mínimo observado y
-        # sube muy despacio (~1.5 dB/min) por si el ambiente se vuelve más ruidoso.
+        # Piso de ruido de la habitación. Se aprende solo en reposo (sin música
+        # ni búsqueda): con música sonando únicamente puede bajar. Mientras no
+        # se conozca, no se usa el silencio relativo.
         self.floor_db: float | None = None
+        self.last_confirmed: float | None = None
 
         self.change = ChangeDetector(buffer.samplerate)
         self.change._threshold = cfg.change_threshold
@@ -208,10 +210,13 @@ class Engine:
         cfg = self.cfg
         now = self.clock()
         level = self.level_db = self.buffer.level_db(0.4)
-        if self.floor_db is None or level < self.floor_db:
+        if self.status == "idle" and self.session is None:
+            if self.floor_db is None or level < self.floor_db:
+                self.floor_db = level
+            else:
+                self.floor_db += 0.05 * (level - self.floor_db)
+        elif self.floor_db is not None and level < self.floor_db:
             self.floor_db = level
-        else:
-            self.floor_db += min(0.005, level - self.floor_db)
         loud = level > cfg.silence_db
         # Silencio relativo: con un tema sonando, si el nivel cae mucho respecto
         # de la música y queda cerca del ruido de fondo, es silencio aunque ese
@@ -219,6 +224,7 @@ class Engine:
         if (
             self.status == "playing"
             and self.music_ref is not None
+            and self.floor_db is not None
             and level < self.music_ref - cfg.relative_drop_db
             and level < self.floor_db + cfg.floor_margin_db
         ):
@@ -251,10 +257,26 @@ class Engine:
             if quiet >= cfg.idle_after and self.status != "idle":
                 self._go_idle()
 
-        # --- buscando hace mucho sin reconocer nada: abandonar y mostrar el reloj
+        # --- buscando hace mucho sin reconocer nada
         if self.session is not None and now - self.session.start >= cfg.give_up_after:
-            log.info("No reconozco lo que suena (%.0fs buscando); vuelvo al reloj", now - self.session.start)
-            self._go_idle()
+            if self.status == "playing":
+                # El tema puede seguir sonando (parte que Shazam no reconoce):
+                # dejar de buscar, pero NO sacarlo de pantalla por esto.
+                log.info("No pude confirmar el tema (%.0fs); lo sigo mostrando", now - self.session.start)
+                self.session = None
+            else:
+                log.info("No reconozco lo que suena (%.0fs buscando); vuelvo al reloj", now - self.session.start)
+                self._go_idle()
+
+        # --- tema en pantalla que ya no se confirma y sin silencio de por medio
+        if self.status == "playing" and self.in_sound and self.last_confirmed is not None:
+            unconfirmed = now - self.last_confirmed
+            pos = self.position()
+            dur = self.current.duration if self.current else None
+            past_end = dur is not None and pos is not None and pos > dur + 15.0
+            if (past_end and unconfirmed > 15.0) or unconfirmed > cfg.lost_after:
+                log.info("El tema ya no se confirma (%.0fs); vuelvo al reloj", unconfirmed)
+                self._go_idle()
 
         # --- con tema identificado: anticipar fin, detectar cambios, verificar
         if self.status == "playing" and self.in_sound and self.session is None:
@@ -334,6 +356,7 @@ class Engine:
         self.current = None
         self.anchor = None
         self.music_ref = None
+        self.last_confirmed = None
         self.next_verify = math.inf
         self.verify_misses = 0
         self.pending_switch = None
@@ -425,7 +448,16 @@ class Engine:
             return
 
         if same:
+            pos_before = self.position()
             self._refresh_anchor(att, match)
+            self.last_confirmed = now
+            dur = self.current.duration
+            if dur is not None and pos_before is not None and pos_before > dur + 1.0:
+                # Sigue sonando después del final previsto: la duración de
+                # iTunes es de otra versión. No usarla.
+                log.info("La duración (%.0fs) no coincide con esta versión; la ignoro", dur)
+                self.current.duration = None
+                self._emit("track")
             self.verify_misses = 0
             self.pending_switch = None
             if self.session is not None and att.kind == "session" and att.session == self.session.id:
@@ -470,6 +502,7 @@ class Engine:
         self.last_change_trigger = self.clock()
         self.music_ref = self.buffer.level_db(2.0)
         self.ambient_ref = None
+        self.last_confirmed = self.clock()
         self._emit("track", new=True)
         if match.track.duration is None:
             asyncio.ensure_future(self._enrich(match.track))

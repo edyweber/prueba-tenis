@@ -253,9 +253,10 @@ async def test_noisy_room_recognizes_first_song_after_start():
 async def test_unrecognizable_sound_drops_old_track():
     # Termina el tema y sigue un sonido fuerte que no es música conocida
     # (p.ej. la tele): al rato tiene que volver al reloj.
+    # Sin duración conocida: lo saca a los lost_after (180 s) sin confirmar.
     tl = [(1.0, 40.0, "a"), (40.0, 400.0, "?")]
     eng, shz, events, clock, run = make(tl)
-    await run(160)
+    await run(260)
     assert eng.current is None and eng.status == "idle"
 
 
@@ -280,3 +281,50 @@ async def test_long_soft_passage_keeps_track():
     await run(60)
     assert not any(k == "idle" for _, k, _ in events)
     assert eng.status == "playing" and eng.current.key == "a"
+
+
+# --- El tema sigue sonando: nunca pasar al reloj en medio del tema.
+
+
+@pytest.mark.asyncio
+async def test_shazam_failing_mid_song_keeps_track():
+    # Del segundo 30 al 120 Shazam no reconoce el tema (parte instrumental,
+    # versión en vivo, ruido del vinilo...) pero sigue sonando igual de fuerte.
+    tl = [(1.0, 30.0, "a"), (30.0, 120.0, "?"), (120.0, 300.0, "a")]
+    eng, shz, events, clock, run = make(tl, **NOISY)
+    await run(160)
+    assert not any(k == "idle" for _, k, _ in events), [(t, k) for t, k, _ in events if k == "idle"]
+    assert eng.status == "playing" and eng.current.key == "a"
+
+
+@pytest.mark.asyncio
+async def test_soft_passage_after_long_playback_keeps_track():
+    # 10 minutos de música sin pausas y después 12 s suaves (16 dB bajo la
+    # música, pero 10 dB sobre el ruido de la habitación): sigue el tema.
+    tl = [(1.0, 600.0, "a", 0.2), (600.0, 612.0, "a", 0.03), (612.0, 900.0, "a", 0.2)]
+    eng, shz, events, clock, run = make(tl, **NOISY)
+    await run(630)
+    assert not any(k == "idle" for _, k, _ in events), [(t, k) for t, k, _ in events if k == "idle"]
+    assert eng.status == "playing" and eng.current.key == "a"
+
+
+@pytest.mark.asyncio
+async def test_unrecognizable_after_song_with_known_duration_goes_idle():
+    # Termina el tema (duración conocida) y sigue la tele sin pausa: al
+    # pasar el final del tema sin confirmarlo, vuelve al reloj.
+    tl = [(1.0, 41.0, "a"), (41.0, 400.0, "?")]
+    eng, shz, events, clock, run = make(tl, durations={"a": 40.0})
+    await run(120)
+    assert eng.current is None and eng.status == "idle"
+
+
+@pytest.mark.asyncio
+async def test_wrong_itunes_duration_keeps_track():
+    # iTunes dice 40 s (otra versión) pero el tema dura 100 s: al confirmar
+    # que sigue sonando, se descarta la duración y el tema sigue en pantalla.
+    tl = [(1.0, 101.0, "a"), (101.0, 400.0, "b")]
+    eng, shz, events, clock, run = make(tl, durations={"a": 40.0})
+    await run(100)
+    assert not any(k == "idle" for _, k, _ in events)
+    assert eng.status == "playing" and eng.current.key == "a"
+    assert eng.current.duration is None

@@ -33,9 +33,13 @@ class EngineConfig:
     # En reposo con ruido de fondo: arrancar a buscar cuando el nivel sube
     # esta cantidad de dB sobre ese ruido (y se sostiene 1 s).
     onset_rise_db: float = 8.0
-    # Si no reconoce nada en este tiempo, deja de buscar, saca el tema de la
-    # pantalla y vuelve al reloj.
+    # Sin tema en pantalla: si no reconoce nada en este tiempo, deja de buscar
+    # y vuelve al reloj. (Con un tema en pantalla solo deja de buscar.)
     give_up_after: float = 45.0
+    # Con un tema en pantalla que no se puede volver a confirmar y sin silencio
+    # (p.ej. después del tema sigue la tele): sacarlo tras este tiempo. Si se
+    # conoce la duración, lo saca antes: 15 s después del final previsto.
+    lost_after: float = 180.0
     # Silencio mínimo para considerar que terminó un tema (surco entre temas).
     gap_seconds: float = 1.5
     # Silencio tras el cual la pantalla deja el tema y pasa al reloj. Más que
