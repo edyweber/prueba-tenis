@@ -574,3 +574,13 @@ async def test_audd_retries_in_same_search_after_a_miss():
     await run(150)
     assert eng.current is not None and eng.current.key == "audd:a", fb.calls
     assert len(fb.calls) <= 3
+
+
+@pytest.mark.asyncio
+async def test_backoff_starts_short_again_after_a_quiet_hour():
+    eng, shz, events, clock, run = make([(1.0, 300.0, "a"), (4000.0, 4300.0, "b")])
+    shz.rate_limit_windows = [(0.0, 250.0), (4000.0, 4010.0)]
+    await run(300)
+    assert eng.rate_backoff > eng.cfg.rate_limit_backoff  # quedó alta
+    await run(4012)
+    assert 0 < eng.shazam_info()["retry_in"] <= eng.cfg.rate_limit_backoff

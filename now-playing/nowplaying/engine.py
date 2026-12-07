@@ -591,6 +591,10 @@ class Engine:
         now = self.clock()
         if now < self.backoff_until:
             return  # otro pedido en vuelo ya disparó esta espera
+        if now - self.last_limited > 3600.0:
+            # Hace más de una hora que Shazam no bloquea (p.ej. pasó la noche):
+            # empezar de nuevo con la espera corta.
+            self.rate_backoff = self.cfg.rate_limit_backoff
         wait = self.rate_backoff
         # Segundo bloqueo seguido: rehacer la conexión con Shazam (reiniciar
         # la app lo destrabó en la práctica).
