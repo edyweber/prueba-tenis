@@ -68,7 +68,7 @@ def test_change_detector():
     fired = [det.update(_sig("low", sr, 2.0, rng), i * 0.2, True) for i in range(60)]
     assert not any(fired)
     # Cambia el timbre: dispara en pocos ticks.
-    fired = [det.update(_sig("high", sr, 2.0, rng), 12 + i * 0.2, True) for i in range(10)]
+    fired = [det.update(_sig("high", sr, 2.0, rng), 12 + i * 0.2, True) for i in range(20)]
     assert any(fired)
 
 
@@ -83,3 +83,23 @@ def test_idle_images(tmp_path):
     assert idle_images(DisplayConfig(idle_image=str(tmp_path / "b.jpg")))[0].name == "b.jpg"
     assert idle_images(DisplayConfig()) == []
     assert idle_images(DisplayConfig(idle_image=str(tmp_path / "no-existe"))) == []
+
+
+
+def test_change_detector_ignores_brief_spikes():
+    # Un instante distinto (un golpe, un acorde) no alcanza: el cambio tiene
+    # que sostenerse un par de segundos.
+    sr = 16000
+    rng = np.random.default_rng(2)
+    det = ChangeDetector(sr)
+    det._threshold = 4.5
+    t = 0.0
+    for _ in range(60):
+        det.update(_sig("low", sr, 2.0, rng), t, True)
+        t += 0.2
+    fired = []
+    for i in range(40):
+        kind = "high" if i % 10 == 0 else "low"  # 1 tick distinto cada 2 s
+        fired.append(det.update(_sig(kind, sr, 2.0, rng), t, True))
+        t += 0.2
+    assert not any(fired)

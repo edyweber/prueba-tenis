@@ -62,6 +62,7 @@ class Session:
     reason: str
     due: list[float] = field(default_factory=list)  # tiempos absolutos
     attempts: int = 0
+    blocked: float = 0.0  # segundos en que Shazam no dejaba preguntar
 
 
 class ChangeDetector:
@@ -120,9 +121,16 @@ class ChangeDetector:
         self.long = 0.985 * self.long + 0.015 * p
         if not warm:
             return False
-        return dist > self._threshold
+        # Tiene que sostenerse: un golpe o un acorde distinto no alcanza.
+        if dist <= self._threshold:
+            self.over_since = None
+            return False
+        if self.over_since is None:
+            self.over_since = now
+        return now - self.over_since >= self.SUSTAIN_SECONDS
 
     _threshold = 4.5
+    SUSTAIN_SECONDS = 2.0
 
 
 class Engine:
@@ -170,6 +178,12 @@ class Engine:
         # se conozca, no se usa el silencio relativo.
         self.floor_db: float | None = None
         self.last_confirmed: float | None = None
+        # Pedidos a Shazam: espera ante límites (se duplica si insiste) y
+        # verificaciones que se espacian mientras el tema se sigue confirmando.
+        self.rate_backoff = cfg.rate_limit_backoff
+        self.verify_streak = 0
+        self.last_change_dist = 0.0
+        self.next_probe = math.inf
 
         self.change = ChangeDetector(buffer.samplerate)
         self.change._threshold = cfg.change_threshold
@@ -213,7 +227,7 @@ class Engine:
         if self.status == "idle" and self.session is None:
             if self.floor_db is None or level < self.floor_db:
                 self.floor_db = level
-            else:
+            elif level - self.floor_db < 3.0:
                 self.floor_db += 0.05 * (level - self.floor_db)
         elif self.floor_db is not None and level < self.floor_db:
             self.floor_db = level
@@ -258,7 +272,7 @@ class Engine:
                 self._go_idle()
 
         # --- buscando hace mucho sin reconocer nada
-        if self.session is not None and now - self.session.start >= cfg.give_up_after:
+        if self.session is not None and now - self.session.start - self.session.blocked >= cfg.give_up_after:
             if self.status == "playing":
                 # El tema puede seguir sonando (parte que Shazam no reconoce):
                 # dejar de buscar, pero NO sacarlo de pantalla por esto.
@@ -273,8 +287,8 @@ class Engine:
             unconfirmed = now - self.last_confirmed
             pos = self.position()
             dur = self.current.duration if self.current else None
-            past_end = dur is not None and pos is not None and pos > dur + 15.0
-            if (past_end and unconfirmed > 15.0) or unconfirmed > cfg.lost_after:
+            past_end = dur is not None and pos is not None and pos > dur + 30.0
+            if (past_end and unconfirmed > 30.0) or unconfirmed > cfg.lost_after:
                 log.info("El tema ya no se confirma (%.0fs); vuelvo al reloj", unconfirmed)
                 self._go_idle()
 
@@ -293,11 +307,22 @@ class Engine:
             elif cfg.change_detection and self.change.update(self.buffer.latest(2.0), now, loud):
                 if now - self.last_change_trigger >= cfg.change_cooldown:
                     self.last_change_trigger = now
+                    self.last_change_dist = self.change.last_distance
                     log.info("Cambio de timbre detectado (dist=%.2f)", self.change.last_distance)
                     self._start_session(now, "change")
             elif now >= self.next_verify and not self.inflight:
-                self.next_verify = now + cfg.verify_every
+                self.next_verify = now + cfg.verify_every * min(4, 2**self.verify_streak)
                 self._launch(now, "verify", cfg.verify_window)
+
+        # --- en reposo pero sigue sonando algo que no es el ruido de fondo
+        #     (p.ej. un tema que Shazam no reconoció y después otro): reintentar
+        if self.status == "idle" and self.session is None and self.in_sound and now >= self.next_probe:
+            self.next_probe = now + cfg.idle_probe_every
+            if self.floor_db is None or level > self.floor_db + cfg.floor_margin_db + 4.0:
+                if self._launch(now, "probe", cfg.max_window - 2.0):
+                    log.info("Sigue sonando algo (%.1f dBFS); vuelvo a intentar", level)
+                else:
+                    self.next_probe = now + 2.0
 
         # --- intentos programados de la sesión activa
         s = self.session
@@ -364,6 +389,7 @@ class Engine:
         # tomarlo como base: no buscar hasta que el nivel suba (evita consultar
         # a Shazam una y otra vez con el ruido de la habitación).
         self.rise_since = None
+        self.next_probe = self.clock() + 15.0
         if self.level_db > self.cfg.silence_db:
             self.in_sound = True
             self.ambient_ref = self.level_db
@@ -379,12 +405,12 @@ class Engine:
             and now >= self.backoff_until
         )
 
-    def _launch(self, now: float, kind: str, window: float) -> None:
+    def _launch(self, now: float, kind: str, window: float) -> bool:
         if not self._can_request(now):
-            return
+            return False
         samples = self.buffer.latest(window)
         if len(samples) < self.buffer.samplerate * 1.0:
-            return
+            return False
         real_window = len(samples) / self.buffer.samplerate
         self._attempt_counter += 1
         att = Attempt(
@@ -403,6 +429,7 @@ class Engine:
         att.task = asyncio.ensure_future(self._run_attempt(att, wav))
         self.inflight[att.id] = att
         log.debug("Intento #%d (%s, %.1fs de audio)", att.id, kind, real_window)
+        return True
 
     async def _run_attempt(self, att: Attempt, wav: bytes) -> None:
         match: Match | None = None
@@ -411,8 +438,7 @@ class Engine:
             match = await self.recognizer.recognize(wav)
         except RateLimited as e:
             error = e
-            self.backoff_until = self.clock() + self.cfg.rate_limit_backoff
-            log.warning("Shazam limitó los pedidos; espero %.0fs", self.cfg.rate_limit_backoff)
+            self._on_rate_limited()
         except Exception as e:  # noqa: BLE001
             error = e
             log.warning("Intento #%d falló: %s", att.id, e)
@@ -421,6 +447,7 @@ class Engine:
         if error is not None:
             self.stats["errors"] += 1
             return
+        self.rate_backoff = self.cfg.rate_limit_backoff  # Shazam volvió a responder
         if match is not None and self._max_skew is not None and match.skew > self._max_skew:
             log.info("Descarto coincidencia dudosa: %s (skew %.3f)", match.track.title, match.skew)
             match = None
@@ -433,12 +460,27 @@ class Engine:
             log.info("Intento #%d (%s, %.1fs audio) → %s — %s en %.2fs", att.id, att.kind, att.window, match.track.artist, match.track.title, took)
         self._handle_result(att, match)
 
+    def _on_rate_limited(self) -> None:
+        now = self.clock()
+        if now < self.backoff_until:
+            return  # otro pedido en vuelo ya disparó esta espera
+        wait = self.rate_backoff
+        self.backoff_until = now + wait
+        self.rate_backoff = min(self.rate_backoff * 2, 300.0)
+        # El tiempo en que no se puede preguntar no cuenta como "no reconozco".
+        if self.session is not None:
+            self.session.blocked += wait
+        if self.last_confirmed is not None:
+            self.last_confirmed += wait
+        log.warning("Shazam limitó los pedidos; espero %.0fs", wait)
+
     def _handle_result(self, att: Attempt, match: Match | None) -> None:
         now = self.clock()
         same = match is not None and self.current is not None and match.track.key == self.current.key
 
         if match is None:
             if att.kind == "verify" and self.status == "playing" and self.in_sound:
+                self.verify_streak = 0
                 self.verify_misses += 1
                 # Confirmar rápido en vez de esperar otra vuelta completa.
                 self.next_verify = min(self.next_verify, self.clock() + 8.0)
@@ -460,7 +502,15 @@ class Engine:
                 self._emit("track")
             self.verify_misses = 0
             self.pending_switch = None
+            if att.kind == "verify":
+                self.verify_streak += 1
             if self.session is not None and att.kind == "session" and att.session == self.session.id:
+                if self.session.reason == "change":
+                    # Falsa alarma del detector con este tema: subirle el umbral.
+                    new = max(self.change._threshold, self.last_change_dist + 1.0)
+                    if new > self.change._threshold:
+                        log.info("Mismo tema; umbral de cambio para este tema: %.1f", new)
+                        self.change._threshold = new
                 self.session = None  # resultó ser el mismo tema (p.ej. pasaje suave)
             if self.status != "playing":
                 self.status = "playing"
@@ -503,6 +553,9 @@ class Engine:
         self.music_ref = self.buffer.level_db(2.0)
         self.ambient_ref = None
         self.last_confirmed = self.clock()
+        self.verify_streak = 0
+        self.change._threshold = self.cfg.change_threshold
+        self.next_probe = math.inf
         self._emit("track", new=True)
         if match.track.duration is None:
             asyncio.ensure_future(self._enrich(match.track))

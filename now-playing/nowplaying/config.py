@@ -40,6 +40,9 @@ class EngineConfig:
     # (p.ej. después del tema sigue la tele): sacarlo tras este tiempo. Si se
     # conoce la duración, lo saca antes: 15 s después del final previsto.
     lost_after: float = 180.0
+    # En reposo pero con sonido que no es el ruido de la habitación (música
+    # que sigue después de un tema no reconocido): reintentar cada N s.
+    idle_probe_every: float = 30.0
     # Silencio mínimo para considerar que terminó un tema (surco entre temas).
     gap_seconds: float = 1.5
     # Silencio tras el cual la pantalla deja el tema y pasa al reloj. Más que

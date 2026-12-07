@@ -103,6 +103,7 @@ sin `--demo` se prueba el reconocimiento de punta a punta. Tests:
 | `engine.relative_drop_db` / `engine.floor_margin_db` | silencio relativo: aunque haya ruido de fondo, cuenta como silencio si el nivel cae 15 dB respecto de la música y queda cerca del ruido de la habitación |
 | `engine.give_up_after` | sin tema en pantalla: si no reconoce nada en este tiempo, deja de buscar (45 s) |
 | `engine.lost_after` | con un tema en pantalla que ya no se puede confirmar y sin silencio (p.ej. sigue la tele): lo saca tras este tiempo (180 s; antes si se conoce la duración) |
+| `engine.idle_probe_every` | en reposo pero con música sonando (p.ej. después de un tema que Shazam no reconoció): reintenta cada N s (30) |
 | `engine.gap_seconds` | silencio mínimo entre temas (vinilo: 1–2 s) |
 | `engine.attempt_at` | cuándo se disparan los intentos superpuestos |
 | `engine.verify_every` | verificación periódica con un tema en pantalla |

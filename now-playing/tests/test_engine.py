@@ -38,6 +38,7 @@ class FakeShazam:
         self.calls = []
         self.durations = durations or {}
         self.rate_limit_next = 0
+        self.rate_limit_windows = []  # [(desde, hasta)]: Shazam responde 429
 
     def song_at(self, t):
         for start, end, key, *_ in self.timeline:
@@ -59,6 +60,8 @@ class FakeShazam:
         start = now - window
         if self.rate_limit_next:
             self.rate_limit_next -= 1
+            raise RateLimited("429")
+        if any(a <= now < b for a, b in self.rate_limit_windows):
             raise RateLimited("429")
         while self.clock() < now + self.latency:
             await asyncio.sleep(0)
@@ -328,3 +331,40 @@ async def test_wrong_itunes_duration_keeps_track():
     assert not any(k == "idle" for _, k, _ in events)
     assert eng.status == "playing" and eng.current.key == "a"
     assert eng.current.duration is None
+
+
+
+# --- Límite de pedidos de Shazam y reposo con música sonando.
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_at_track_change_does_not_go_idle():
+    # Termina "a" (duración conocida) y sigue "b" sin pausa, pero Shazam está
+    # bloqueado justo ahí: el tiempo bloqueado no cuenta como "no reconozco".
+    tl = [(1.0, 41.0, "a"), (41.0, 400.0, "b")]
+    eng, shz, events, clock, run = make(tl, durations={"a": 40.0})
+    shz.rate_limit_windows = [(38.0, 100.0)]
+    await run(140)
+    assert not any(k == "idle" for _, k, _ in events), [(t, k) for t, k, _ in events if k == "idle"]
+    assert eng.current is not None and eng.current.key == "b"
+
+
+@pytest.mark.asyncio
+async def test_idle_with_music_still_playing_retries():
+    # Primero suena algo que Shazam no conoce (pasa a reposo), y sigue otro
+    # tema al mismo volumen, sin pausa ni subida de nivel: tiene que volver a
+    # intentar solo y reconocerlo.
+    tl = [(1.0, 60.0, "?"), (60.0, 400.0, "b")]
+    eng, shz, events, clock, run = make(tl)
+    await run(120)
+    tb = first_track_time(events, "b")
+    assert tb is not None and tb - 60.0 < 45, tb
+
+
+@pytest.mark.asyncio
+async def test_verify_requests_slow_down_while_track_keeps_confirming():
+    # 10 minutos del mismo tema: las verificaciones se espacian (30→60→120 s).
+    eng, shz, events, clock, run = make([(1.0, 700.0, "a")])
+    await run(600)
+    assert len(shz.calls) <= 10, len(shz.calls)
+    assert eng.current.key == "a"
