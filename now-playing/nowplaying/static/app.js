@@ -86,7 +86,9 @@ function statusText(s) {
     return [s.status === "playing" ? "Escuchando cambio de tema" : "Escuchando", ""];
   }
   if (s.status === "playing") {
-    if (missed && z.misses > 0) return ["Identificado · no se pudo confirmar", "warn"];
+    // Las verificaciones periódicas a veces fallan en pasajes suaves: avisar
+    // solo si fallan varias seguidas.
+    if (missed && z.misses >= 2) return ["Identificado · Shazam no lo vuelve a reconocer", "warn"];
     return ["Identificado", ""];
   }
   if (z.in_sound && missed && recent(90)) return ["Shazam no reconoce lo que suena", "warn"];
