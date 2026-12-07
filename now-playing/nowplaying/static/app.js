@@ -70,14 +70,14 @@ function statusText(s) {
   const recent = (secs) => z.ago != null && z.ago < secs;
   const missed = z.result === "miss" || z.result === "doubtful";
   if (z.retry_in > 0) {
-    if (s.status === "playing" && z.source === "audd") return [`Identificado con AudD · Shazam vuelve en ${fmt(z.retry_in)}`, "warn"];
+    if (s.status === "playing" && z.source === "audd") return ["Identificado con AudD", ""];
     const fb = {
-      asking: " · consultando a AudD",
-      miss: " · AudD tampoco lo reconoce",
+      asking: " · preguntando a AudD",
+      miss: " · AudD no lo reconoce",
       match: " · AudD lo reconoció",
       off: " · AudD no disponible",
     }[z.fallback] || "";
-    return [`Shazam limitó las consultas · reintento en ${fmt(z.retry_in)}${fb}`, "warn"];
+    return [`Shazam bloqueado${fb}`, "warn"];
   }
   if (z.result === "error" && recent(30)) return ["Sin conexión con Shazam", "error"];
   if (s.searching) {
