@@ -573,7 +573,7 @@ async def test_audd_retries_in_same_search_after_a_miss():
     shz.rate_limit_windows = [(0.0, 10_000.0)]
     await run(150)
     assert eng.current is not None and eng.current.key == "audd:a", fb.calls
-    assert len(fb.calls) <= 3
+    assert len(fb.calls) <= 2
 
 
 @pytest.mark.asyncio
@@ -584,3 +584,12 @@ async def test_backoff_starts_short_again_after_a_quiet_hour():
     assert eng.rate_backoff > eng.cfg.rate_limit_backoff  # quedó alta
     await run(4012)
     assert 0 < eng.shazam_info()["retry_in"] <= eng.cfg.rate_limit_backoff
+
+
+@pytest.mark.asyncio
+async def test_audd_not_wasted_on_unrecognizable_sound():
+    # Una hora de algo que nadie reconoce (tele/charla) con Shazam bloqueado.
+    eng, shz, fb, events, clock, run = make_fb([(1.0, 3600.0, "?")], **NOISY)
+    shz.rate_limit_windows = [(0.0, 100_000.0)]
+    await run(3600)
+    assert len(fb.calls) <= 4, fb.calls

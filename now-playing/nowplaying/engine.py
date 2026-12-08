@@ -156,6 +156,8 @@ class Engine:
         self.fallback_off_until = -math.inf
         # Qué pasó con AudD, para el indicador: "asking" | "match" | "miss" | "off"
         self.fallback_state: str | None = None
+        self.fallback_misses = 0  # "no lo conozco" seguidos de AudD
+        self.fallback_times: list[float] = []  # consultas a AudD en la última hora
         self.fallback_state_at = -math.inf
         self.clock = clock
         self.on_event = on_event or (lambda kind, data: None)
@@ -500,6 +502,9 @@ class Engine:
             return False
         if now - self.fallback_last < (interval if interval is not None else self.cfg.fallback_min_interval):
             return False
+        self.fallback_times = [t for t in self.fallback_times if now - t < 3600.0]
+        if len(self.fallback_times) >= self.cfg.fallback_per_hour:
+            return False
         available = getattr(fb, "available", None)
         return available is None or available()
 
@@ -527,6 +532,7 @@ class Engine:
             self.session.attempts += 1
         if fallback:
             self.fallback_last = now
+            self.fallback_times.append(now)
             self.stats["fallback"] = self.stats.get("fallback", 0) + 1
         else:
             self.last_request = now
@@ -566,6 +572,13 @@ class Engine:
             return
         if att.fallback:
             self.fallback_state, self.fallback_state_at = ("match" if match else "miss"), self.clock()
+            self.fallback_misses = 0 if match else self.fallback_misses + 1
+            if self.fallback_misses >= self.cfg.fallback_pause_after_misses:
+                # Ni Shazam ni AudD lo conocen: probablemente no es música
+                # (tele, charla). No gastar consultas pagas por un rato.
+                self.fallback_misses = 0
+                self.fallback_off_until = self.clock() + self.cfg.fallback_pause
+                log.info("AudD no reconoce lo que suena; no lo consulto por %.0f min", self.cfg.fallback_pause / 60)
             log.info("AudD (intento #%d) → %s", att.id, f"{match.track.artist} — {match.track.title}" if match else "no lo reconoce")
         # Shazam responde: bajar la espera a la mitad por cada 5 min sin bloqueos.
         now = self.clock()
