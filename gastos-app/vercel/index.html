@@ -69,6 +69,9 @@
     --warn-bg: #3a2a0c; --warn: #fdb022; --bar: #3d5bb8; color-scheme: dark;
   }
   .ro .w { display: none !important; }
+  .link { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--accent); cursor: pointer; text-align: left; }
+  .link.muted { font-weight: 400; color: var(--muted); text-decoration: underline; }
+  select.selEstudio { width: auto; max-width: 100%; margin-top: 4px; padding: 2px 6px; font-size: 12px; }
   .btn.armed { background: var(--gasto); color: var(--accent-ink); }
 </style>
 </head>
@@ -81,6 +84,7 @@
   <button data-tab="resumen" class="on">Resumen</button>
   <button data-tab="cargar" class="w">Cargar</button>
   <button data-tab="movimientos">Movimientos</button>
+  <button data-tab="estudios">Estudios</button>
   <button data-tab="config">Configuración</button>
 </nav>
 <main>
@@ -143,6 +147,7 @@
             <label>Monto <input name="monto" type="number" step="0.01" min="0.01" required></label>
             <label>Moneda <select name="moneda"><option>USD</option><option>ARS</option></select></label>
           </div>
+          <label>Estudio <select name="estudio"></select></label>
           <label>Nota <input name="nota" placeholder="Opcional"></label>
           <button class="btn">Guardar gasto</button>
         </form>
@@ -215,10 +220,33 @@
         <select id="fTipo"><option value="">Todos los tipos</option><option>Gasto</option><option>Ingreso</option><option>Devolución</option><option value="Reparto">Reparto de ganancia</option></select>
         <select id="fPersona"></select>
         <select id="fMes"></select>
+        <select id="fEstudio"></select>
         <select id="fEstado"><option value="">Todos</option><option value="pend">Pendientes</option><option value="liq">Liquidados</option></select>
       </div>
       <p class="muted" id="movTotal"></p>
       <div class="scroll"><table id="tblMov"></table></div>
+    </div>
+  </section>
+
+  <!-- ESTUDIOS -->
+  <section id="tab-estudios" class="hidden">
+    <div class="grid">
+      <div class="card" style="grid-column: 1 / -1">
+        <h2>Costo por estudio</h2>
+        <p class="muted">Suma de los gastos asignados a cada estudio. Un gasto se asigna al cargarlo, o después desde “Movimientos”. Tocá un estudio para ver sus gastos.</p>
+        <div class="scroll"><table id="tblEstudios"></table></div>
+      </div>
+      <div class="card w">
+        <h2>Nuevo estudio</h2>
+        <form id="formEstudio">
+          <div class="row2">
+            <label>Nombre <input name="nombre" required placeholder="Ej: Estudio Pérez"></label>
+            <label>Fecha <input type="date" name="fecha" required></label>
+          </div>
+          <label>Nota <input name="nota" placeholder="Opcional"></label>
+          <button class="btn">Guardar estudio</button>
+        </form>
+      </div>
     </div>
   </section>
 
@@ -370,7 +398,7 @@
     $('#aviso').textContent = aviso; $('#aviso').classList.toggle('hidden', !aviso);
     if (!canWrite && currentTab === 'cargar') currentTab = 'resumen';
     $('#cotiz').textContent = 'Cotización: US$ 1 = ' + ars(state.config.dolar) + ' · ' + state.movimientos.length + ' movimientos';
-    renderResumen(); renderSelects(); renderMovimientos(); renderConfig();
+    renderResumen(); renderSelects(); renderMovimientos(); renderEstudios(); renderConfig();
     showTab(currentTab);
   }
 
@@ -489,6 +517,13 @@
     ra.innerHTML = options(state.config.socios, ra.value, 'Elegí…');
     fg.innerHTML = options(personas, fg.value, 'Elegí…');
     fi.innerHTML = options(personas, fi.value, 'Caja común / sin asignar');
+    var fe = $('#formGasto [name=estudio]');
+    fe.innerHTML = '<option value="">Sin estudio</option>' + state.estudios.map(function (e) {
+      return '<option value="' + esc(e.id) + '"' + (e.id === fe.value ? ' selected' : '') + '>' + esc(e.nombre) + '</option>'; }).join('');
+    var ff = $('#fEstudio'), fv = ff.value;
+    ff.innerHTML = '<option value="">Todos los estudios</option><option value="-"' + (fv === '-' ? ' selected' : '') + '>Gastos sin estudio</option>' +
+      state.estudios.map(function (e) {
+        return '<option value="' + esc(e.id) + '"' + (e.id === fv ? ' selected' : '') + '>' + esc(e.nombre) + '</option>'; }).join('');
     var fp = $('#fPersona'), fm = $('#fMes');
     var conSin = personas.concat(state.movimientos.some(function (m) { return !m.persona; }) ? [CAJA] : []);
     fp.innerHTML = options(conSin, fp.value, 'Todas las personas');
@@ -498,16 +533,17 @@
       return '<option value="' + k + '"' + (k === mv ? ' selected' : '') + '>' + mesLabel(k) + '</option>'; }).join('');
     var descs = {}; state.movimientos.filter(isGasto).forEach(function (m) { descs[m.descripcion.trim()] = 1; });
     $('#conceptos').innerHTML = Object.keys(descs).sort().map(function (d) { return '<option value="' + esc(d) + '">'; }).join('');
-    document.querySelectorAll('form[data-tipo] [name=fecha]').forEach(function (el) { if (!el.value) el.value = today(); });
+    document.querySelectorAll('form [name=fecha]').forEach(function (el) { if (!el.value) el.value = today(); });
   }
 
   function renderMovimientos() {
     var q = $('#fBuscar').value.trim().toLowerCase(), tipo = $('#fTipo').value, per = $('#fPersona').value,
-        mes = $('#fMes').value, est = $('#fEstado').value;
+        mes = $('#fMes').value, est = $('#fEstado').value, estu = $('#fEstudio').value;
     var list = state.movimientos.filter(function (m) {
       if (tipo && m.tipo !== tipo) return false;
       if (per && sinAsignar(m.persona) !== per && m.de !== per) return false;
       if (mes && mesKey(m.fecha) !== mes) return false;
+      if (estu && !(isGasto(m) && (estu === '-' ? !m.estudio : m.estudio === estu))) return false;
       if (est === 'pend' && m.liquidado) return false;
       if (est === 'liq' && !m.liquidado) return false;
       if (q && (m.descripcion + ' ' + m.nota + ' ' + m.persona).toLowerCase().indexOf(q) < 0) return false;
@@ -520,10 +556,44 @@
         var cls = m.tipo === 'Gasto' ? 'gasto' : m.tipo === 'Ingreso' ? 'ingreso' : m.tipo === 'Reparto' ? 'resultado' : 'devolucion', sign = m.tipo === 'Gasto' ? '−' : m.tipo === 'Ingreso' ? '+' : '↪';
         return '<tr><td>' + fechaTxt(m.fecha) + '</td><td>' + esc(m.descripcion) +
           (m.liquidado ? ' <span class="pill">liquidado</span>' : '') +
-          (m.nota ? '<div class="muted">' + esc(m.nota) + '</div>' : '') + '</td><td>' + (isDevolucion(m) || isReparto(m) ? esc(m.de) + ' → ' + esc(m.persona) : esc(sinAsignar(m.persona))) +
+          (m.nota ? '<div class="muted">' + esc(m.nota) + '</div>' : '') + selEstudio(m) + '</td><td>' + (isDevolucion(m) || isReparto(m) ? esc(m.de) + ' → ' + esc(m.persona) : esc(sinAsignar(m.persona))) +
           '</td><td class="n ' + cls + '">' + sign + ' ' + orig(m) + '</td><td class="n hide-sm muted">' + usd(enUSD(m)) +
           '</td><td class="n"><button class="btn danger w" title="Borrar" data-del="' + esc(m.id) + '">✕</button></td></tr>';
       }).join('');
+  }
+
+  /** En cada gasto: a qué estudio está asignado (se puede cambiar ahí mismo). */
+  function selEstudio(m) {
+    if (!isGasto(m) || (!state.estudios.length && !m.estudio)) return '';
+    var nombre = m.estudio ? (estudioPorId(m.estudio) || {}).nombre : '';
+    if (!canWrite) return nombre ? '<div><span class="pill">' + esc(nombre) + '</span></div>' : '';
+    return '<select class="selEstudio" data-set-estudio="' + esc(m.id) + '" aria-label="Estudio">' +
+      '<option value="">Sin estudio</option>' + state.estudios.map(function (e) {
+        return '<option value="' + esc(e.id) + '"' + (e.id === m.estudio ? ' selected' : '') + '>' + esc(e.nombre) + '</option>'; }).join('') + '</select>';
+  }
+  function estudioPorId(id) { return state.estudios.filter(function (e) { return e.id === id; })[0]; }
+
+  /** Costo por estudio: suma en dólares de los gastos asignados a cada uno. */
+  function renderEstudios() {
+    var G = state.movimientos.filter(isGasto);
+    var filas = state.estudios.map(function (e) {
+      var l = G.filter(function (m) { return m.estudio === e.id; });
+      return { e: e, n: l.length, total: sum(l, enUSD) };
+    });
+    var sin = G.filter(function (m) { return !m.estudio; });
+    var max = Math.max.apply(null, filas.map(function (f) { return f.total; }).concat([1]));
+    var total = sum(filas, function (f) { return f.total; });
+    $('#tblEstudios').innerHTML = !filas.length
+      ? '<tr><td class="muted">Todavía no hay estudios. Cargá el primero acá abajo.</td></tr>'
+      : '<tr><th>Estudio</th><th class="hide-sm">Fecha</th><th class="n">Gastos</th><th class="n">Costo en USD</th><th class="hide-sm" style="width:25%"></th><th></th></tr>' +
+        filas.map(function (f) {
+          return '<tr><td><button class="link" title="Ver sus gastos" data-ver-estudio="' + esc(f.e.id) + '">' + esc(f.e.nombre) + '</button>' + (f.e.nota ? '<div class="muted">' + esc(f.e.nota) + '</div>' : '') + '</td><td class="hide-sm">' + fechaTxt(f.e.fecha) +
+            '</td><td class="n">' + f.n + '</td><td class="n gasto"><b>' + usd(f.total) + '</b></td><td class="hide-sm"><div class="bar" style="width:' + (100 * f.total / max) + '%"></div></td>' +
+            '<td class="n"><button class="btn danger w" title="Borrar estudio" data-del-estudio="' + esc(f.e.id) + '">✕</button></td></tr>';
+        }).join('') +
+        '<tr><td><b>Total en estudios</b></td><td class="hide-sm"></td><td class="n">' + sum(filas, function (f) { return f.n; }) + '</td><td class="n gasto"><b>' + usd(total) + '</b></td><td class="hide-sm"></td><td></td></tr>' +
+        '<tr><td><button class="link muted" data-ver-estudio="-">Gastos sin estudio</button></td><td class="hide-sm"></td><td class="n muted">' + sin.length + '</td><td class="n muted">' + usd(sum(sin, enUSD)) +
+        '</td><td class="hide-sm"></td><td></td></tr>';
   }
 
   function renderConfig() {
@@ -542,10 +612,10 @@
     document.querySelectorAll('main > section').forEach(function (s) { s.classList.toggle('hidden', s.id !== 'tab-' + t); });
   }
   /** Al entrar a "Cargar", todas las fechas arrancan en el día de hoy. */
-  function fechasDeHoy() { document.querySelectorAll('form[data-tipo] [name=fecha]').forEach(function (el) { el.value = today(); }); }
+  function fechasDeHoy() { document.querySelectorAll('form [name=fecha]').forEach(function (el) { el.value = today(); }); }
   $('#tabs').addEventListener('click', function (e) {
     if (!e.target.dataset.tab) return;
-    if (e.target.dataset.tab === 'cargar') fechasDeHoy();
+    if (e.target.dataset.tab === 'cargar' || e.target.dataset.tab === 'estudios') fechasDeHoy();
     showTab(e.target.dataset.tab);
   });
 
@@ -605,12 +675,36 @@
         moneda: 'USD', monto: Number(t.dataset.repMonto), nota: 'Registrado desde “Repartos pendientes”' }))
         .then(function () { toast('Reparto registrado ✓'); }).catch(function () {});
     }
+    if (t.dataset.verEstudio) {
+      $('#fEstudio').value = t.dataset.verEstudio; $('#fTipo').value = '';
+      renderMovimientos(); showTab('movimientos');
+    }
+    if (t.dataset.delEstudio) {
+      var es = estudioPorId(t.dataset.delEstudio);
+      if (es && confirmado(t, '¿Borrar?')) {
+        busy(t, call('deleteEstudio', es.id)).then(function () { toast('Estudio borrado: ' + es.nombre); }).catch(function () {});
+      }
+    }
     if (t.dataset.action === 'liquidar' && confirmado(t, 'Tocá de nuevo para confirmar: los saldos vuelven a cero')) {
       busy(t, call('liquidarTodo')).then(function () { toast('Cuentas saldadas ✓'); }).catch(function () {});
     }
   });
 
-  ['#fBuscar', '#fTipo', '#fPersona', '#fMes', '#fEstado'].forEach(function (s) {
+  $('#formEstudio').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var f = e.target, nombre = f.nombre.value.trim();
+    busy(f.querySelector('button'), call('addEstudio', { nombre: nombre, fecha: f.fecha.value, nota: f.nota.value }))
+      .then(function () { f.nombre.value = ''; f.nota.value = ''; f.fecha.value = today(); toast('Estudio guardado: ' + nombre + ' ✓'); }).catch(function () {});
+  });
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t.dataset.setEstudio) return;
+    var e2 = estudioPorId(t.value);
+    busy(t, call('setEstudio', t.dataset.setEstudio, t.value))
+      .then(function () { toast(e2 ? 'Gasto asignado a ' + e2.nombre + ' ✓' : 'Gasto sin estudio ✓'); }).catch(function () { renderMovimientos(); });
+  });
+
+  ['#fBuscar', '#fTipo', '#fPersona', '#fMes', '#fEstado', '#fEstudio'].forEach(function (s) {
     $(s).addEventListener('input', renderMovimientos);
   });
 

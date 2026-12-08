@@ -19,9 +19,12 @@ export async function generarBackup({ state, vista }) {
   const socios = vista.config.socios;
   const enUSD = m => (m.moneda === 'ARS' ? m.monto / dolar : m.monto);
   const r2 = n => Math.round(n * 100) / 100;
-  // Pestañas en este orden: Resumen, Movimientos, Configuración, Léeme
+  // Pestañas en este orden: Resumen, Movimientos, Estudios, Configuración, Léeme
+  const estudios = vista.estudios || [];
+  const nombreEstudio = id => (estudios.find(e => e.id === id) || {}).nombre || '';
   const ws = wb.addWorksheet('Resumen');
   const wm = wb.addWorksheet('Movimientos', { views: [{ state: 'frozen', ySplit: 1 }] });
+  const we = wb.addWorksheet('Estudios', { views: [{ state: 'frozen', ySplit: 1 }] });
   const wc = wb.addWorksheet('Configuración');
   const wl = wb.addWorksheet('Léeme');
 
@@ -40,7 +43,8 @@ export async function generarBackup({ state, vista }) {
     { header: 'Fecha', width: 12 }, { header: 'Tipo', width: 12 }, { header: 'Descripción', width: 42 },
     { header: 'De', width: 14 }, { header: 'Persona', width: 14 }, { header: 'Moneda', width: 9 },
     { header: 'Monto', width: 14 }, { header: 'Monto USD', width: 14 }, { header: 'Nota', width: 40 },
-    { header: 'Liquidado', width: 10 }, { header: 'Origen', width: 20 }, { header: 'ID', width: 16 }, { header: 'Creado (ms)', width: 16 }
+    { header: 'Liquidado', width: 10 }, { header: 'Origen', width: 20 }, { header: 'ID', width: 16 }, { header: 'Creado (ms)', width: 16 },
+    { header: 'Estudio', width: 24 }
   ];
   header(wm, 1);
   const movs = vista.movimientos.slice().sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''));
@@ -50,13 +54,28 @@ export async function generarBackup({ state, vista }) {
     const row = wm.addRow([
       m.fecha ? new Date(m.fecha + 'T00:00:00Z') : '', m.tipo, m.descripcion, m.de || '', m.persona || CAJA, m.moneda,
       m.monto, { formula: `IF(F${r}="ARS",G${r}/${DOLAR},G${r})`, result: r2(enUSD(m)) }, m.nota,
-      m.liquidado ? 'Sí' : 'No', m.origen, m.id, Number(raw.creado) || 0
+      m.liquidado ? 'Sí' : 'No', m.origen, m.id, Number(raw.creado) || 0, nombreEstudio(m.estudio)
     ]);
     row.getCell(1).numFmt = 'dd/mm/yyyy';
     row.getCell(7).numFmt = '#,##0.00';
     row.getCell(8).numFmt = USD;
   });
-  wm.autoFilter = { from: 'A1', to: 'M1' };
+  wm.autoFilter = { from: 'A1', to: 'N1' };
+
+  // ---------------- Estudios: costo = suma de los gastos asignados (columna Estudio de Movimientos)
+  we.columns = [{ header: 'Estudio', width: 30 }, { header: 'Fecha', width: 12 }, { header: 'Nota', width: 40 },
+    { header: 'Gastos', width: 10 }, { header: 'Costo USD', width: 16 }, { header: 'ID', width: 16 }];
+  header(we, 1);
+  estudios.forEach((e, i) => {
+    const r = i + 2;
+    const l = movs.filter(m => m.tipo === 'Gasto' && m.estudio === e.id);
+    const row = we.addRow([e.nombre, e.fecha ? new Date(e.fecha + 'T00:00:00Z') : '', e.nota,
+      { formula: `COUNTIFS(Movimientos!$B:$B,"Gasto",Movimientos!$N:$N,$A${r})`, result: l.length },
+      { formula: `SUMIFS(Movimientos!$H:$H,Movimientos!$B:$B,"Gasto",Movimientos!$N:$N,$A${r})`, result: r2(l.reduce((a, m) => a + enUSD(m), 0)) },
+      e.id]);
+    row.getCell(2).numFmt = 'dd/mm/yyyy';
+    row.getCell(5).numFmt = USD; row.getCell(5).font = { bold: true };
+  });
 
   // ---------------- Resumen con fórmulas
   ws.columns = [{ width: 30 }, { width: 18 }, { width: 18 }, { width: 18 }, { width: 18 }];
@@ -140,6 +159,7 @@ export async function generarBackup({ state, vista }) {
     'Hojas:',
     '• Resumen: totales, gastos a devolver, reparto de ganancia y caja común, con fórmulas sobre la hoja Movimientos.',
     '• Movimientos: un renglón por movimiento. Monto USD = Monto, o Monto / Dólar si la moneda es ARS.',
+    '• Estudios: cada estudio con la cantidad de gastos asignados y su costo total en dólares (fórmulas sobre la columna Estudio de Movimientos).',
     '• Configuración: cotización del dólar y socios.',
     '',
     'Tipos de movimiento:',

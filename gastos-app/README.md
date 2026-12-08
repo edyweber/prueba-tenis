@@ -33,14 +33,17 @@ consulta en la app; la planilla ya no se usa.
   ganancia” muestra a cada socio cuánto le corresponde (ganancia total / socios), cuánto cobró y cuánto le
   falta, y cuánta plata queda en la caja común.
 - `movimientos.<id>`: `fecha` (aaaa-mm-dd), `tipo` (Gasto/Ingreso), `descripcion`, `de` (solo devoluciones), `moneda` (USD/ARS),
-  `monto`, `persona`, `nota`, `liquidado`, `origen`, `creado` (ms).
+  `monto`, `persona`, `nota`, `estudio` (id del estudio, solo gastos; vacío = sin estudio), `liquidado`, `origen`, `creado` (ms).
+- `estudios.<id>`: `nombre` (único), `fecha`, `nota`, `creado` (ms). La pestaña **Estudios** muestra el costo de cada
+  uno (suma de sus gastos en USD). Un gasto se asigna al cargarlo o desde Movimientos; un estudio con gastos no se puede borrar.
 - `config`: `dolar`, `socios`, `personas`, `liquidadoHasta` (ms: lo creado antes queda liquidado).
 
 ### Backup
 
 El botón **⬇ Backup** (arriba a la derecha) descarga un Excel (`/api/backup`, generado con exceljs) con:
 **Resumen** (totales, gastos a devolver, reparto de ganancia y caja común, con fórmulas `SUMIFS` sobre
-Movimientos), **Movimientos** (todos los campos, para reconstruir los datos), **Configuración** y **Léeme**.
+Movimientos), **Movimientos** (todos los campos, para reconstruir los datos; columna Estudio), **Estudios** (costo por
+estudio con `SUMIFS`), **Configuración** y **Léeme**.
 
 ### Quién puede usarla
 

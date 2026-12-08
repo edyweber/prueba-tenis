@@ -63,3 +63,23 @@ test('registra repartos de ganancia', async () => {
   assert.deepStrictEqual([r.de, r.persona, r.monto, r.descripcion], ['Caja común', 'JG', 1000, 'Reparto de ganancia Caja común → JG']);
   await assert.rejects(ejecutar({ pass: P, fn: 'addMovimiento', args: [{ fecha: '2026-11-15', tipo: 'Reparto', de: 'Caja común', monto: 5 }] }), /qué socio/);
 });
+
+test('estudios: alta, asignar gastos y borrar', async () => {
+  fs.rmSync(process.env.LOCAL_DATA_FILE, { force: true });
+  let d = await ejecutar({ pass: P, fn: 'addEstudio', args: [{ nombre: 'Estudio Acme', fecha: '2026-12-01' }] });
+  const e = d.estudios.find(x => x.nombre === 'Estudio Acme');
+  assert.ok(e);
+  await assert.rejects(ejecutar({ pass: P, fn: 'addEstudio', args: [{ nombre: 'estudio acme' }] }), /Ya hay/);
+  d = await ejecutar({ pass: P, fn: 'addMovimiento', args: [{ fecha: '2026-12-02', tipo: 'Gasto', descripcion: 'Panel', moneda: 'USD', monto: 40, persona: 'EW', estudio: e.id }] });
+  const g = d.movimientos.find(m => m.descripcion === 'Panel');
+  assert.strictEqual(g.estudio, e.id);
+  await assert.rejects(ejecutar({ pass: P, fn: 'addMovimiento', args: [{ fecha: '2026-12-02', tipo: 'Gasto', descripcion: 'X', monto: 1, persona: 'EW', estudio: 'nope' }] }), /no existe/);
+  const viejo = d.movimientos.find(m => m.origen.startsWith('Planilla'));
+  d = await ejecutar({ pass: P, fn: 'setEstudio', args: [viejo.id, e.id] });
+  assert.strictEqual(d.movimientos.filter(m => m.estudio === e.id).length, 2);
+  await assert.rejects(ejecutar({ pass: P, fn: 'deleteEstudio', args: [e.id] }), /2 gastos/);
+  await ejecutar({ pass: P, fn: 'setEstudio', args: [viejo.id, ''] });
+  await ejecutar({ pass: P, fn: 'deleteMovimiento', args: [g.id] });
+  d = await ejecutar({ pass: P, fn: 'deleteEstudio', args: [e.id] });
+  assert.strictEqual(d.estudios.length, 0);
+});

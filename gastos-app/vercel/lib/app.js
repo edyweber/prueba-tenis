@@ -12,12 +12,16 @@ function vista(state) {
     de: String(m.de || ''),
     moneda: m.moneda === 'ARS' ? 'ARS' : 'USD', monto: Number(m.monto) || 0, persona: String(m.persona || ''),
     nota: String(m.nota || ''), origen: String(m.origen || ''),
+    estudio: m.tipo === 'Gasto' && m.estudio && (state.estudios || {})[m.estudio] ? m.estudio : '',
     liquidado: !!m.liquidado || (corte > 0 && (Number(m.creado) || 0) <= corte)
   }));
   const personas = [];
   const add = p => { if (p && p !== CAJA && !personas.includes(p)) personas.push(p); };
   (cfg.personas || []).forEach(add); movimientos.forEach(m => add(m.persona)); (cfg.socios || []).forEach(add);
-  return { config: { dolar: Number(cfg.dolar) || 1550, socios: (cfg.socios || []).slice() }, personas, movimientos };
+  const estudios = Object.entries(state.estudios || {}).map(([id, e]) => ({
+    id, nombre: String(e.nombre || ''), fecha: e.fecha || '', nota: String(e.nota || '')
+  })).sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || a.nombre.localeCompare(b.nombre));
+  return { config: { dolar: Number(cfg.dolar) || 1550, socios: (cfg.socios || []).slice() }, personas, movimientos, estudios };
 }
 
 // Gasto: lo pagó `persona`. Ingreso: lo cobró `persona` (vacío = caja común).
@@ -27,7 +31,13 @@ const TIPOS = ['Gasto', 'Ingreso', 'Devolución', 'Reparto'];
 const TRANSFERENCIAS = ['Devolución', 'Reparto'];
 export const CAJA = 'Caja común';
 
-function validarMovimiento(mov = {}) {
+function validarEstudio(state, id) {
+  id = String(id || '');
+  if (id && !state.estudios[id]) throw new Error('Ese estudio ya no existe.');
+  return id;
+}
+
+function validarMovimiento(state, mov = {}) {
   const tipo = TIPOS.includes(mov.tipo) ? mov.tipo : 'Gasto';
   const monto = Number(mov.monto);
   if (!(monto > 0)) throw new Error('El monto tiene que ser un número mayor a 0.');
@@ -47,14 +57,16 @@ function validarMovimiento(mov = {}) {
   if (!descripcion) throw new Error('Falta la descripción.');
   return { fecha: mov.fecha, tipo, descripcion, de, moneda: mov.moneda === 'ARS' ? 'ARS' : 'USD',
     monto: Math.round(monto * 100) / 100, persona, nota: String(mov.nota || '').trim().slice(0, 500),
+    estudio: tipo === 'Gasto' ? validarEstudio(state, mov.estudio) : '',
     liquidado: false, origen: 'App', creado: Date.now() };
 }
+
+const nuevoId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 const acciones = {
   getData: () => null,
   addMovimiento: (state, mov) => {
-    const id = 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    state.movimientos[id] = validarMovimiento(mov);
+    state.movimientos[nuevoId('m')] = validarMovimiento(state, mov);
     return true;
   },
   deleteMovimiento: (state, id) => {
@@ -68,6 +80,32 @@ const acciones = {
     const socios = (c.socios || []).map(s => String(s).trim()).filter(Boolean);
     if (!socios.length) throw new Error('Tiene que haber al menos un socio.');
     state.config = { ...state.config, dolar, socios };
+    return true;
+  },
+  // Estudios: cada gasto puede asignarse a uno, para sacar el costo por estudio.
+  addEstudio: (state, e = {}) => {
+    const nombre = String(e.nombre || '').trim().slice(0, 120);
+    if (!nombre) throw new Error('Falta el nombre del estudio.');
+    if (Object.values(state.estudios).some(x => String(x.nombre).toLowerCase() === nombre.toLowerCase())) {
+      throw new Error('Ya hay un estudio que se llama "' + nombre + '".');
+    }
+    const fecha = String(e.fecha || '');
+    if (fecha && !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new Error('Fecha inválida.');
+    state.estudios[nuevoId('e')] = { nombre, fecha, nota: String(e.nota || '').trim().slice(0, 500), creado: Date.now() };
+    return true;
+  },
+  deleteEstudio: (state, id) => {
+    if (!state.estudios[id]) throw new Error('Ese estudio ya no existe.');
+    const n = Object.values(state.movimientos).filter(m => m.estudio === id).length;
+    if (n) throw new Error('Ese estudio tiene ' + n + (n === 1 ? ' gasto asignado' : ' gastos asignados') + '. Sacáselos antes de borrarlo.');
+    delete state.estudios[id];
+    return true;
+  },
+  setEstudio: (state, movId, estudioId) => {
+    const m = state.movimientos[movId];
+    if (!m) throw new Error('Ese movimiento ya no existe.');
+    if (m.tipo !== 'Gasto') throw new Error('Solo los gastos se asignan a un estudio.');
+    m.estudio = validarEstudio(state, estudioId);
     return true;
   },
   liquidarTodo: state => { state.config = { ...state.config, liquidadoHasta: Date.now() }; return true; }
@@ -90,6 +128,7 @@ export async function datosParaBackup(pass) {
   const state = await load();
   state.movimientos = state.movimientos || {};
   state.config = state.config || {};
+  state.estudios = state.estudios || {};
   if (migrar(state)) await save(state);
   return { state, vista: vista(state) };
 }
@@ -101,6 +140,7 @@ export async function ejecutar({ pass, fn, args } = {}) {
   const state = await load();
   state.movimientos = state.movimientos || {};
   state.config = state.config || {};
+  state.estudios = state.estudios || {};
   const migrado = migrar(state);
   if (accion(state, ...(Array.isArray(args) ? args : [])) || migrado) await save(state);
   return vista(state);
