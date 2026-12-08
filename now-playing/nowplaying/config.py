@@ -53,7 +53,7 @@ class EngineConfig:
     idle_after: float = 8.0
     # Cuándo disparar intentos (segundos después de detectar música). Los
     # intentos se superponen: el primero que acierta gana.
-    attempt_at: tuple[float, ...] = (3.0, 5.0, 8.0, 12.0)
+    attempt_at: tuple[float, ...] = (5.0, 10.0, 16.0)
     retry_every: float = 6.0  # si ninguno acertó, reintentar cada N s
     slow_retry_after: float = 60.0  # tras N s sin acierto, reintentar más lento
     slow_retry_every: float = 20.0
@@ -61,7 +61,7 @@ class EngineConfig:
     max_window: float = 12.0  # Shazam no devuelve nada con ventanas >= 15 s
     # Con un tema identificado: verificación periódica (para CD/streaming sin
     # silencios entre temas).
-    verify_every: float = 30.0
+    verify_every: float = 60.0
     verify_window: float = 8.0
     # Detector de cambio de tema por espectro (gapless / DJ mixes).
     change_detection: bool = True
@@ -73,8 +73,8 @@ class EngineConfig:
     # Presupuesto de consultas: hasta `request_burst` seguidas (para reconocer
     # rápido cuando arranca un tema) y en promedio no más de
     # `requests_per_minute`. Shazam bloquea si se le pregunta mucho.
-    request_burst: int = 3
-    requests_per_minute: float = 4.0
+    request_burst: int = 2
+    requests_per_minute: float = 2.0
     # Espera ante un bloqueo de Shazam: arranca acá, se duplica si vuelve a
     # bloquear (hasta rate_limit_max) y baja a la mitad con cada respuesta buena.
     rate_limit_backoff: float = 60.0

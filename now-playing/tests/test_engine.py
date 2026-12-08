@@ -78,9 +78,14 @@ class FakeShazam:
         return self.durations.get(track.key)
 
 
+# Perfil de consultas "rápido" (el de antes): los tests de lógica no dependen
+# del ritmo que tolera Shazam. Los valores por defecto se prueban aparte.
+FAST = dict(attempt_at=(3.0, 5.0, 8.0, 12.0), verify_every=30.0, request_burst=3, requests_per_minute=4.0)
+
+
 def make(timeline, cfg=None, ambient=0.0, music=0.2, **kw):
     clock = FakeClock()
-    cfg = cfg or EngineConfig(tick_seconds=TICK, change_detection=False)
+    cfg = cfg or EngineConfig(tick_seconds=TICK, change_detection=False, **FAST)
     buf = RingBuffer(SR, 30, clock=clock)
     shz = FakeShazam(clock, timeline, **kw)
     events = []
@@ -150,7 +155,7 @@ async def test_predicted_end_catches_gapless_change():
     eng, shz, events, clock, run = make(tl, cfg=cfg, durations={"a": 40.0})
     await run(55)
     tb = first_track_time(events, "b")
-    assert tb is not None and tb - 41.0 < 5.0, tb
+    assert tb is not None and tb - 41.0 < 7.0, tb
 
 
 @pytest.mark.asyncio
@@ -384,7 +389,7 @@ async def test_shazam_info_reports_misses():
 
 @pytest.mark.asyncio
 async def test_shazam_info_reports_rate_limit_countdown():
-    cfg = EngineConfig(tick_seconds=TICK, change_detection=False, rate_limit_backoff=15.0)
+    cfg = EngineConfig(tick_seconds=TICK, change_detection=False, rate_limit_backoff=15.0, **FAST)
     eng, shz, events, clock, run = make([(1.0, 400.0, "a")], cfg=cfg)
     shz.rate_limit_windows = [(0.0, 10.0)]
     await run(5)
@@ -593,3 +598,14 @@ async def test_audd_not_wasted_on_unrecognizable_sound():
     shz.rate_limit_windows = [(0.0, 100_000.0)]
     await run(3600)
     assert len(fb.calls) <= 4, fb.calls
+
+
+@pytest.mark.asyncio
+async def test_default_pace_recognizes_quickly_without_bursting():
+    tl = [(1.0, 200.0, "a"), (203.0, 400.0, "b")]
+    cfg = EngineConfig(tick_seconds=TICK, change_detection=False)
+    eng, shz, events, clock, run = make(tl, cfg=cfg)
+    await run(400)
+    assert first_track_time(events, "a") - 1.0 < 7.0
+    assert first_track_time(events, "b") - 203.0 < 7.0
+    assert _calls_in_any_minute(shz.calls) <= 3
