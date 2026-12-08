@@ -62,19 +62,20 @@ export async function generarBackup({ state, vista }) {
   });
   wm.autoFilter = { from: 'A1', to: 'N1' };
 
-  // ---------------- Estudios: costo = suma de los gastos asignados (columna Estudio de Movimientos)
+  // ---------------- Estudios: gastos, ingresos y resultado de cada estudio (columna Estudio de Movimientos)
   we.columns = [{ header: 'Estudio', width: 30 }, { header: 'Fecha', width: 12 }, { header: 'Nota', width: 40 },
-    { header: 'Gastos', width: 10 }, { header: 'Costo USD', width: 16 }, { header: 'ID', width: 16 }];
+    { header: 'Gastos USD', width: 16 }, { header: 'Ingresos USD', width: 16 }, { header: 'Resultado USD', width: 16 }, { header: 'ID', width: 16 }];
   header(we, 1);
   estudios.forEach((e, i) => {
     const r = i + 2;
-    const l = movs.filter(m => m.tipo === 'Gasto' && m.estudio === e.id);
+    const t = tipo => r2(movs.filter(m => m.tipo === tipo && m.estudio === e.id).reduce((a, m) => a + enUSD(m), 0));
+    const f = tipo => `SUMIFS(Movimientos!$H:$H,Movimientos!$B:$B,"${tipo}",Movimientos!$N:$N,$A${r})`;
     const row = we.addRow([e.nombre, e.fecha ? new Date(e.fecha + 'T00:00:00Z') : '', e.nota,
-      { formula: `COUNTIFS(Movimientos!$B:$B,"Gasto",Movimientos!$N:$N,$A${r})`, result: l.length },
-      { formula: `SUMIFS(Movimientos!$H:$H,Movimientos!$B:$B,"Gasto",Movimientos!$N:$N,$A${r})`, result: r2(l.reduce((a, m) => a + enUSD(m), 0)) },
-      e.id]);
+      { formula: f('Gasto'), result: t('Gasto') }, { formula: f('Ingreso'), result: t('Ingreso') },
+      { formula: `E${r}-D${r}`, result: r2(t('Ingreso') - t('Gasto')) }, e.id]);
     row.getCell(2).numFmt = 'dd/mm/yyyy';
-    row.getCell(5).numFmt = USD; row.getCell(5).font = { bold: true };
+    [4, 5, 6].forEach(c => { row.getCell(c).numFmt = USD; });
+    row.getCell(4).font = { color: { argb: 'FFC4320A' } }; row.getCell(5).font = { color: { argb: 'FF067647' } }; row.getCell(6).font = AZUL;
   });
 
   // ---------------- Resumen con fórmulas
@@ -159,7 +160,7 @@ export async function generarBackup({ state, vista }) {
     'Hojas:',
     '• Resumen: totales, gastos a devolver, reparto de ganancia y caja común, con fórmulas sobre la hoja Movimientos.',
     '• Movimientos: un renglón por movimiento. Monto USD = Monto, o Monto / Dólar si la moneda es ARS.',
-    '• Estudios: cada estudio con la cantidad de gastos asignados y su costo total en dólares (fórmulas sobre la columna Estudio de Movimientos).',
+    '• Estudios: cada estudio con sus gastos, ingresos y resultado en dólares (fórmulas sobre la columna Estudio de Movimientos).',
     '• Configuración: cotización del dólar y socios.',
     '',
     'Tipos de movimiento:',

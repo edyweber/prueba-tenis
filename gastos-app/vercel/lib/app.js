@@ -12,7 +12,7 @@ function vista(state) {
     de: String(m.de || ''),
     moneda: m.moneda === 'ARS' ? 'ARS' : 'USD', monto: Number(m.monto) || 0, persona: String(m.persona || ''),
     nota: String(m.nota || ''), origen: String(m.origen || ''),
-    estudio: m.tipo === 'Gasto' && m.estudio && (state.estudios || {})[m.estudio] ? m.estudio : '',
+    estudio: CON_ESTUDIO.includes(m.tipo) && m.estudio && (state.estudios || {})[m.estudio] ? m.estudio : '',
     liquidado: !!m.liquidado || (corte > 0 && (Number(m.creado) || 0) <= corte)
   }));
   const personas = [];
@@ -29,6 +29,8 @@ function vista(state) {
 // Reparto: `de` (normalmente la caja común) le paga a `persona` parte de la ganancia; tampoco es gasto ni ingreso.
 const TIPOS = ['Gasto', 'Ingreso', 'Devolución', 'Reparto'];
 const TRANSFERENCIAS = ['Devolución', 'Reparto'];
+// Gastos e ingresos se pueden asignar a un estudio (costo, ingreso y resultado por estudio).
+const CON_ESTUDIO = ['Gasto', 'Ingreso'];
 export const CAJA = 'Caja común';
 
 function validarEstudio(state, id) {
@@ -57,7 +59,7 @@ function validarMovimiento(state, mov = {}) {
   if (!descripcion) throw new Error('Falta la descripción.');
   return { fecha: mov.fecha, tipo, descripcion, de, moneda: mov.moneda === 'ARS' ? 'ARS' : 'USD',
     monto: Math.round(monto * 100) / 100, persona, nota: String(mov.nota || '').trim().slice(0, 500),
-    estudio: tipo === 'Gasto' ? validarEstudio(state, mov.estudio) : '',
+    estudio: CON_ESTUDIO.includes(tipo) ? validarEstudio(state, mov.estudio) : '',
     liquidado: false, origen: 'App', creado: Date.now() };
 }
 
@@ -82,7 +84,7 @@ const acciones = {
     state.config = { ...state.config, dolar, socios };
     return true;
   },
-  // Estudios: cada gasto puede asignarse a uno, para sacar el costo por estudio.
+  // Estudios: cada gasto o ingreso puede asignarse a uno, para sacar costo, ingreso y resultado por estudio.
   addEstudio: (state, e = {}) => {
     const nombre = String(e.nombre || '').trim().slice(0, 120);
     if (!nombre) throw new Error('Falta el nombre del estudio.');
@@ -97,14 +99,14 @@ const acciones = {
   deleteEstudio: (state, id) => {
     if (!state.estudios[id]) throw new Error('Ese estudio ya no existe.');
     const n = Object.values(state.movimientos).filter(m => m.estudio === id).length;
-    if (n) throw new Error('Ese estudio tiene ' + n + (n === 1 ? ' gasto asignado' : ' gastos asignados') + '. Sacáselos antes de borrarlo.');
+    if (n) throw new Error('Ese estudio tiene ' + n + (n === 1 ? ' movimiento asignado' : ' movimientos asignados') + '. Sacáselos antes de borrarlo.');
     delete state.estudios[id];
     return true;
   },
   setEstudio: (state, movId, estudioId) => {
     const m = state.movimientos[movId];
     if (!m) throw new Error('Ese movimiento ya no existe.');
-    if (m.tipo !== 'Gasto') throw new Error('Solo los gastos se asignan a un estudio.');
+    if (!CON_ESTUDIO.includes(m.tipo)) throw new Error('Solo los gastos e ingresos se asignan a un estudio.');
     m.estudio = validarEstudio(state, estudioId);
     return true;
   },
