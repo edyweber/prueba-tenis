@@ -491,6 +491,7 @@ class Engine:
             len(self.inflight) < self.cfg.max_inflight
             and now - self.last_request >= self.cfg.min_request_interval
             and now >= self.backoff_until
+            and now >= getattr(self.recognizer, "not_before", -math.inf)
             and self.tokens >= 1.0
         )
 

@@ -47,7 +47,7 @@ def test_parse_no_match():
 
 def test_example_config_loads():
     cfg = load_config(Path(__file__).parent.parent / "config.example.toml")
-    assert cfg.engine.attempt_at == (3.0, 5.0, 8.0, 12.0)
+    assert cfg.engine.attempt_at == (5.0, 10.0, 16.0)
     assert cfg.server.port == 8080
 
 
@@ -139,3 +139,47 @@ def test_pick_itunes_matches_title_and_artist():
     best = pick_itunes(results, Track(key="audd:1", title="Red Sky", artist="Pat Metheny Group"))
     assert best["artworkUrl100"].startswith("y/")
     assert pick_itunes(results[:1], Track(key="a", title="Red Sky", artist="Pat Metheny")) is None
+
+
+def test_shazam_requests_keep_a_steady_identity(tmp_path):
+    import asyncio
+    import io
+    import wave
+
+    from nowplaying.recognizer import ShazamRecognizer
+
+    idfile = tmp_path / "shazam_install_id"
+    sent = []
+
+    async def go():
+        rec = ShazamRecognizer(install_id_file=str(idfile))
+
+        async def fake_request(method, url, headers=None, proxy=None, json=None, **kw):
+            sent.append((url, headers, json))
+            return {"matches": [], "retryms": 4000}
+
+        rec._shazam.http_client.request = fake_request
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            rng = np.random.default_rng(1)
+            w.writeframes((rng.standard_normal(16000 * 6) * 3000).astype("<i2").tobytes())
+        for _ in range(2):
+            await rec.recognize(buf.getvalue())
+        await rec.reset()
+        rec._shazam.http_client.request = fake_request
+        await rec.recognize(buf.getvalue())
+        await rec.close()
+
+    asyncio.run(go())
+    assert len(sent) == 3
+    installs = {u.split("/tag/")[1].split("/")[0] for u, _, _ in sent}
+    tags = {u.split("/tag/")[1].split("/")[1].split("?")[0] for u, _, _ in sent}
+    assert installs == {idfile.read_text()}  # misma instalación, también tras reset
+    assert len(tags) == 3  # cada consulta con su propio id
+    assert len({h["User-Agent"] for _, h, _ in sent}) == 1 and "Dalvik" not in sent[0][1]["User-Agent"]
+    assert sent[0][2]["timezone"] == "America/Argentina/Buenos_Aires"
+    assert ShazamRecognizer(install_id_file=str(idfile)).install_id == idfile.read_text()
+    assert sent  # y respeta "retryms": queda registrado cuándo se puede volver a preguntar

@@ -82,10 +82,93 @@ def parse_shazam(resp: dict) -> Match | None:
     return Match(track=t, offset=float(m.get("offset") or 0.0), skew=skew)
 
 
+# Identidad estable ante Shazam. shazamio por defecto se presenta en cada
+# consulta como un celular distinto (Android viejo al azar, aunque dice ser
+# iPhone), con una instalación nueva cada vez y zona horaria de Moscú: no se
+# parece a ninguna app real y es fácil de frenar. Acá: siempre el mismo
+# iPhone, la misma instalación y la zona horaria local.
+IPHONE_UA = "Shazam/4174 CFNetwork/1568.200.51 Darwin/24.1.0"
+APP_VERSION = "18.3.0"
+TIMEZONE = "America/Argentina/Buenos_Aires"
+
+
+def _install_id(path: str | None) -> str:
+    import uuid
+    from pathlib import Path
+
+    if path:
+        p = Path(path).expanduser()
+        try:
+            value = p.read_text().strip()
+            if value:
+                return value
+        except OSError:
+            pass
+        value = str(uuid.uuid4()).upper()
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(value)
+        except OSError as e:
+            log.debug("No pude guardar el id de instalación: %s", e)
+        return value
+    return str(uuid.uuid4()).upper()
+
+
+def _steady_shazam_class():
+    import uuid
+
+    from shazamio import Shazam
+    from shazamio.converter import Converter
+    from shazamio.misc import Device, ShazamUrl
+
+    class SteadyShazam(Shazam):
+        install_id = ""
+        timezone = TIMEZONE
+
+        def headers(self) -> dict[str, str]:
+            return {
+                "X-Shazam-Platform": "IPHONE",
+                "X-Shazam-AppVersion": APP_VERSION,
+                "Accept": "*/*",
+                "Accept-Language": self.language,
+                "Accept-Encoding": "gzip, deflate",
+                "User-Agent": IPHONE_UA,
+            }
+
+        async def send_recognize_request_v2(self, sig, proxy=None):
+            data = Converter.data_search(self.timezone, sig.signature.uri, sig.signature.samples, sig.timestamp)
+            return await self.http_client.request(
+                "POST",
+                ShazamUrl.SEARCH_FROM_FILE.format(
+                    language=self.language,
+                    device=Device.IPHONE.value,
+                    endpoint_country=self.endpoint_country,
+                    uuid_1=self.install_id,  # la instalación: siempre la misma
+                    uuid_2=str(uuid.uuid4()).upper(),  # esta consulta
+                ),
+                headers=self.headers(),
+                proxy=proxy,
+                json=data,
+            )
+
+    return SteadyShazam
+
+
 class ShazamRecognizer:
-    def __init__(self, language: str = "es-ES", country: str = "AR", timeout: float = 8.0, fetch_duration: bool = True):
+    def __init__(
+        self,
+        language: str = "es-ES",
+        country: str = "AR",
+        timeout: float = 8.0,
+        fetch_duration: bool = True,
+        install_id_file: str | None = None,
+    ):
         self.language = language
         self.country = country
+        self.install_id = _install_id(install_id_file)
+        # Shazam dice cuánto esperar antes de volver a preguntar ("retryms");
+        # la app oficial lo respeta. Reloj: time.monotonic.
+        self.not_before = 0.0
         self._shazam = self._new_client()
         self.timeout = timeout
         self.fetch_duration = fetch_duration
@@ -94,14 +177,16 @@ class ShazamRecognizer:
 
     def _new_client(self):
         from aiohttp_retry import ExponentialRetry
-        from shazamio import Shazam
         from shazamio.client import HTTPClient
 
         # shazamio por defecto reintenta hasta 20 veces con esperas de hasta
         # 60 s: eso hace que un intento "colgado" tarde un minuto. Acá
         # preferimos fallar rápido; el motor ya hace intentos superpuestos.
         http = HTTPClient(retry_options=ExponentialRetry(attempts=2, start_timeout=0.3, max_timeout=1.0, statuses={500, 502, 503, 504}))
-        return Shazam(language=self.language, endpoint_country=self.country, http_client=http)
+        cls = _steady_shazam_class()
+        client = cls(language=self.language, endpoint_country=self.country, http_client=http)
+        client.install_id = self.install_id
+        return client
 
     async def reset(self) -> None:
         """Conexión nueva con Shazam (como al reiniciar la app). Se usa cuando
@@ -119,6 +204,11 @@ class ShazamRecognizer:
             resp = await asyncio.wait_for(self._shazam.recognize(wav), self.timeout)
         except ShzRateLimited as e:
             raise RateLimited(str(e)) from e
+        retry_ms = resp.get("retryms") if isinstance(resp, dict) else None
+        if isinstance(retry_ms, (int, float)) and 0 < retry_ms <= 120_000:
+            import time
+
+            self.not_before = time.monotonic() + retry_ms / 1000.0
         return parse_shazam(resp)
 
     async def duration_for(self, track: Track) -> float | None:

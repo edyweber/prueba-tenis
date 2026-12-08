@@ -65,11 +65,15 @@ async def run(args) -> None:
         recognizer = DemoRecognizer()
     else:
         rc = cfg.recognizer
-        recognizer = ShazamRecognizer(rc.language, rc.country, rc.timeout_seconds, rc.fetch_duration)
+        data_dir = Path(cfg.server.history_db).expanduser().parent
+        recognizer = ShazamRecognizer(
+            rc.language, rc.country, rc.timeout_seconds, rc.fetch_duration,
+            install_id_file=str(data_dir / "shazam_install_id"),
+        )
         if rc.audd_token:
             from .audd import AudDRecognizer
 
-            usage = str(Path(cfg.server.history_db).expanduser().parent / "audd_usage.json")
+            usage = str(data_dir / "audd_usage.json")
             fallback = AudDRecognizer(rc.audd_token, rc.audd_daily_limit, usage_file=usage)
             log.info("Respaldo AudD activado (hasta %d consultas por día)", rc.audd_daily_limit)
 
