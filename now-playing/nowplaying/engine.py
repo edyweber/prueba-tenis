@@ -178,6 +178,7 @@ class Engine:
         self.next_verify = math.inf
         self.verify_misses = 0
         self.pending_switch: tuple[str, int] | None = None
+        self.pending_track: Track | None = None
         self.end_session_started_for: str | None = None
         self.last_change_trigger = -math.inf
         self.level_db = -120.0
@@ -469,6 +470,7 @@ class Engine:
         self.next_verify = math.inf
         self.verify_misses = 0
         self.pending_switch = None
+        self.pending_track = None
         # Si lo que se oye ahora es ruido de fondo por encima de silence_db,
         # tomarlo como base: no buscar hasta que el nivel suba (evita consultar
         # a Shazam una y otra vez con el ruido de la habitación).
@@ -668,6 +670,7 @@ class Engine:
                 self._emit("track")
             self.verify_misses = 0
             self.pending_switch = None
+            self.pending_track = None
             if att.kind == "verify":
                 self.verify_streak += 1
             if self.session is not None and att.kind == "session" and att.session == self.session.id:
@@ -685,16 +688,31 @@ class Engine:
 
         # Coincidencia con un tema distinto al actual.
         active_session = self.session is not None and att.kind == "session" and att.session == self.session.id
+        key = match.track.key
+        if active_session and self.pending_switch and self.session.reason == "verify-mismatch":
+            # Hay un candidato de la verificación: aceptar solo si coincide.
+            # Si dice otra cosa, uno de los dos se equivocó: el nuevo pasa a
+            # ser el candidato y hace falta otra respuesta que coincida.
+            if self.pending_switch[0] == key or (self.pending_track is not None and same_song(match.track, self.pending_track)):
+                self._accept(att, match)
+            else:
+                log.info("No coincide con el candidato (%s); pido otra confirmación", self.pending_track.title if self.pending_track else "?")
+                self.pending_switch = (key, 1)
+                self.pending_track = match.track
+            return
         if active_session or self.current is None:
             self._accept(att, match)
             return
         if att.kind == "verify":
             # Verificación dice "otro tema" sin silencio de por medio: pedimos
-            # confirmación rápida para evitar parpadeos por un falso positivo.
-            key = match.track.key
-            if self.pending_switch and self.pending_switch[0] == key:
+            # confirmación para evitar un falso positivo... salvo que el tema
+            # actual ya tendría que estar terminando (duración conocida).
+            pos = self.position()
+            dur = self.current.duration if self.current else None
+            if (self.pending_switch and self.pending_switch[0] == key) or (dur and pos is not None and pos >= dur - 30.0):
                 self._accept(att, match)
             else:
+                self.pending_track = match.track
                 self.pending_switch = (key, 1)
                 if self.session is None:
                     self._start_session(now, "verify-mismatch")
@@ -711,6 +729,7 @@ class Engine:
         self.status = "playing"
         self.session = None
         self.pending_switch = None
+        self.pending_track = None
         self.verify_misses = 0
         self.end_session_started_for = None
         self.next_verify = self.clock() + self.cfg.verify_every

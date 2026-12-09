@@ -212,27 +212,42 @@ class ShazamRecognizer:
         return parse_shazam(resp)
 
     async def duration_for(self, track: Track) -> float | None:
-        """Duración del tema vía iTunes lookup (API pública)."""
-        if not self.fetch_duration or not track.apple_id:
+        """Duración del tema vía iTunes (API pública): por id de Apple Music si
+        Shazam lo dio, y si no, buscando por artista y título."""
+        if not self.fetch_duration:
             return None
-        if track.apple_id in self._duration_cache:
-            return self._duration_cache[track.apple_id]
+        cache_key = track.apple_id or f"{track.artist}|{track.title}".lower()
+        if cache_key in self._duration_cache:
+            return self._duration_cache[cache_key]
         dur = None
         try:
             import aiohttp
 
             if self._session is None:
                 self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.timeout))
-            url = f"https://itunes.apple.com/lookup?id={track.apple_id}"
-            async with self._session.get(url) as r:
-                # iTunes responde text/javascript: no validar content-type.
-                data = await r.json(content_type=None)
-            results = (data.get("results") or []) if isinstance(data, dict) else []
-            if results and results[0].get("trackTimeMillis"):
-                dur = results[0]["trackTimeMillis"] / 1000.0
+            if track.apple_id:
+                async with self._session.get(f"https://itunes.apple.com/lookup?id={track.apple_id}") as r:
+                    # iTunes responde text/javascript: no validar content-type.
+                    data = await r.json(content_type=None)
+                results = (data.get("results") or []) if isinstance(data, dict) else []
+                if results and results[0].get("trackTimeMillis"):
+                    dur = results[0]["trackTimeMillis"] / 1000.0
+            if dur is None:
+                from .audd import pick_itunes
+
+                params = {"term": f"{track.artist} {track.title}", "entity": "song", "limit": "10"}
+                async with self._session.get("https://itunes.apple.com/search", params=params) as r:
+                    data = await r.json(content_type=None)
+                best = pick_itunes((data or {}).get("results") or [], track)
+                if best and best.get("trackTimeMillis"):
+                    dur = best["trackTimeMillis"] / 1000.0
         except Exception as e:  # noqa: BLE001 - es un dato opcional
-            log.debug("iTunes lookup falló: %s", e)
-        self._duration_cache[track.apple_id] = dur
+            log.info("No pude buscar la duración en iTunes: %s", e)
+        if dur:
+            log.info("Duración de %s: %d:%02d", track.title, int(dur) // 60, int(dur) % 60)
+        else:
+            log.info("Sin duración para %s — %s", track.artist, track.title)
+        self._duration_cache[cache_key] = dur
         return dur
 
     async def close(self) -> None:

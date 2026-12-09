@@ -621,3 +621,62 @@ async def test_change_without_gap_or_duration_is_caught_by_capped_verify():
     await run(900)
     tb = first_track_time(events, "b")
     assert tb is not None and tb - 400.0 < 140, tb
+
+
+class WrongOnceShazam(FakeShazam):
+    """Responde mal una vez (a la hora indicada), como el 'True Love' real."""
+
+    def __init__(self, *a, wrong_at=(), **kw):
+        super().__init__(*a, **kw)
+        self.wrong_at = list(wrong_at)
+
+    async def recognize(self, wav):
+        now = self.clock()
+        for i, (a, b) in enumerate(self.wrong_at):
+            if a <= now < b:
+                self.wrong_at.pop(i)
+                self.calls.append((now, 0))
+                return Match(track=Track(key="wrong", title="True Love", artist="Otro"), offset=10.0)
+        return await super().recognize(wav)
+
+
+@pytest.mark.asyncio
+async def test_verify_mismatch_needs_agreement_before_switching():
+    # "a" sin duración; a los 300 s empieza "b" sin silencio. La verificación
+    # detecta "b"; la consulta de confirmación devuelve un tema equivocado:
+    # no hay que mostrarlo, hay que esperar a que dos respuestas coincidan.
+    tl = [(1.0, 300.0, "a"), (300.0, 900.0, "b")]
+    cfg = EngineConfig(tick_seconds=TICK, change_detection=False, verify_every=60.0)
+    clock = FakeClock()
+    buf = RingBuffer(SR, 30, clock=clock)
+    shz = WrongOnceShazam(clock, tl)
+    events = []
+    eng = Engine(cfg, buf, shz, clock=clock, on_event=lambda k, d: events.append((clock.t, k, d)))
+    rng = np.random.default_rng(0)
+    first_b = None
+    while clock.t < 900:
+        buf.write((0.2 * rng.standard_normal(int(SR * TICK))).astype(np.float32))
+        clock.t = round(clock.t + TICK, 6)
+        eng.tick()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        # Después de que la verificación vio "b", la próxima consulta miente.
+        if first_b is None and eng.pending_switch and eng.pending_switch[0] == "b":
+            first_b = clock.t
+            shz.wrong_at = [(clock.t, clock.t + 1000)]
+    shown = [d["track"]["key"] for t, k, d in events if k == "track" and d.get("new")]
+    assert "wrong" not in shown, shown
+    assert shown[-1] == "b", shown
+
+
+@pytest.mark.asyncio
+async def test_verify_mismatch_near_known_end_switches_at_once():
+    tl = [(1.0, 200.0, "a"), (200.0, 900.0, "b")]
+    cfg = EngineConfig(tick_seconds=TICK, change_detection=False, verify_every=60.0)
+    # Duración declarada un poco más larga que la real: el fin previsto no
+    # llega a disparar, pero la verificación cae cerca del final.
+    eng, shz, events, clock, run = make(tl, cfg=cfg, durations={"a": 215.0})
+    await run(400)
+    news = [(t, d["track"]["key"]) for t, k, d in events if k == "track" and d.get("new")]
+    tb = [t for t, k in news if k == "b"][0]
+    assert tb - 200.0 < 130, news
