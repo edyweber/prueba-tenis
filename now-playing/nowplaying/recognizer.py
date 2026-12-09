@@ -225,22 +225,30 @@ class ShazamRecognizer:
 
             if self._session is None:
                 self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.timeout))
-            if track.apple_id:
-                async with self._session.get(f"https://itunes.apple.com/lookup?id={track.apple_id}") as r:
+            from .audd import clean_title, pick_itunes
+
+            # El id de Apple Music que da Shazam puede ser de la tienda de
+            # Argentina: probar en esa tienda y en la de EE.UU.
+            countries = [c for c in (self.country, "US") if c]
+            countries = list(dict.fromkeys(countries))
+            for country in countries if track.apple_id else []:
+                params = {"id": track.apple_id, "country": country}
+                async with self._session.get("https://itunes.apple.com/lookup", params=params) as r:
                     # iTunes responde text/javascript: no validar content-type.
                     data = await r.json(content_type=None)
                 results = (data.get("results") or []) if isinstance(data, dict) else []
                 if results and results[0].get("trackTimeMillis"):
                     dur = results[0]["trackTimeMillis"] / 1000.0
-            if dur is None:
-                from .audd import pick_itunes
-
-                params = {"term": f"{track.artist} {track.title}", "entity": "song", "limit": "10"}
+                    break
+            for country in countries if dur is None else []:
+                # Sin "(2007 Remaster)" y similares: la búsqueda encuentra más.
+                params = {"term": f"{track.artist} {clean_title(track.title)}", "entity": "song", "limit": "25", "country": country}
                 async with self._session.get("https://itunes.apple.com/search", params=params) as r:
                     data = await r.json(content_type=None)
                 best = pick_itunes((data or {}).get("results") or [], track)
                 if best and best.get("trackTimeMillis"):
                     dur = best["trackTimeMillis"] / 1000.0
+                    break
         except Exception as e:  # noqa: BLE001 - es un dato opcional
             log.info("No pude buscar la duración en iTunes: %s", e)
         if dur:

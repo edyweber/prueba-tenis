@@ -128,7 +128,7 @@ class AudDRecognizer:
     async def _itunes_fill(self, track: Track) -> None:
         """AudD a veces no trae tapa: buscarla en iTunes (gratis) por artista y tema."""
         try:
-            params = {"term": f"{track.artist} {track.title}", "entity": "song", "limit": "5"}
+            params = {"term": f"{track.artist} {clean_title(track.title)}", "entity": "song", "limit": "10"}
             async with self._session.get("https://itunes.apple.com/search", params=params) as r:
                 data = await r.json(content_type=None)
             results = (data or {}).get("results") or []
@@ -163,6 +163,13 @@ def _norm(s: str | None) -> str:
     s = "".join(c for c in s if not unicodedata.combining(c))
     s = re.sub(r"\(.*?\)|\[.*?\]| - .*$", "", s)  # (Remastered), - Live, etc.
     return re.sub(r"[^a-z0-9]+", "", s)
+
+
+def clean_title(s: str | None) -> str:
+    """Título sin agregados entre paréntesis ni "- Remastered ..." (para buscar)."""
+    s = re.sub(r"\s*[(\[][^)\]]*[)\]]", "", s or "")
+    s = re.sub(r"\s+-\s+.*$", "", s)
+    return s.strip(" .") or (s or "")
 
 
 def pick_itunes(results: list, track: Track) -> dict | None:
