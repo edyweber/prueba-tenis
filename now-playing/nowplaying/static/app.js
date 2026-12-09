@@ -22,6 +22,14 @@ function ago(ts) {
   return new Date(ts * 1000).toLocaleDateString("es", { day: "numeric", month: "short" });
 }
 
+// Para leer de lejos: sacar agregados como "(2007 Remaster)" o "- Remastered".
+function tidy(s) {
+  return (s || "")
+    .replace(/\s*[([][^)\]]*(remaster|deluxe|edition|edición|version|versión|mono|stereo)[^)\]]*[)\]]/gi, "")
+    .replace(/\s+-\s+[^-]*remaster[^-]*$/i, "")
+    .trim();
+}
+
 function preload(url) {
   return new Promise((resolve) => {
     if (!url) return resolve(false);
@@ -48,9 +56,9 @@ async function showTrack(t) {
       [bgFront, bgBack] = [bgBack, bgFront];
     }
   }
-  $("title").textContent = t.title || "";
+  $("title").textContent = tidy(t.title);
   $("artist").textContent = t.artist || "";
-  $("album").textContent = [t.album, t.year].filter(Boolean).join(" · ");
+  $("album").textContent = [tidy(t.album), t.year].filter(Boolean).join(" · ");
 }
 
 function render() {
@@ -106,13 +114,13 @@ function renderStatus() {
 function renderHistory(items) {
   const ol = $("recent-list");
   ol.innerHTML = "";
-  for (const t of items.slice(0, 3)) {
+  for (const t of items.slice(0, 2)) { // 2: con letra grande no entran más
     const li = document.createElement("li");
     const img = document.createElement("img");
     if (t.cover_url) img.src = t.cover_url;
     const txt = document.createElement("span");
     const b = document.createElement("b");
-    b.textContent = t.title;
+    b.textContent = tidy(t.title);
     txt.append(b, ` — ${t.artist}`);
     const when = document.createElement("span");
     when.className = "when";
