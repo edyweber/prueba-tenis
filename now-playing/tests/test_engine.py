@@ -609,3 +609,15 @@ async def test_default_pace_recognizes_quickly_without_bursting():
     assert first_track_time(events, "a") - 1.0 < 7.0
     assert first_track_time(events, "b") - 203.0 < 7.0
     assert _calls_in_any_minute(shz.calls) <= 3
+
+
+@pytest.mark.asyncio
+async def test_change_without_gap_or_duration_is_caught_by_capped_verify():
+    # Sin silencio entre temas, sin duración y sin detector de timbre: la
+    # verificación espaciada (tope 120 s) igual encuentra el tema nuevo.
+    tl = [(1.0, 400.0, "a"), (400.0, 900.0, "b")]
+    cfg = EngineConfig(tick_seconds=TICK, change_detection=False, verify_every=60.0)
+    eng, shz, events, clock, run = make(tl, cfg=cfg)
+    await run(900)
+    tb = first_track_time(events, "b")
+    assert tb is not None and tb - 400.0 < 140, tb

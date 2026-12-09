@@ -63,6 +63,7 @@ class EngineConfig:
     # silencios entre temas).
     verify_every: float = 60.0
     verify_window: float = 8.0
+    verify_max_every: float = 120.0  # tope del espaciado de verificaciones
     # Detector de cambio de tema por espectro (gapless / DJ mixes).
     change_detection: bool = True
     change_threshold: float = 4.5

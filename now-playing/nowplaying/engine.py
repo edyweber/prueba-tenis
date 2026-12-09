@@ -377,7 +377,11 @@ class Engine:
                     log.info("Cambio de timbre detectado (dist=%.2f)", self.change.last_distance)
                     self._start_session(now, "change")
             elif now >= self.next_verify and not self.inflight:
-                self.next_verify = now + cfg.verify_every * min(4, 2**self.verify_streak)
+                # Se espacia mientras el tema se sigue confirmando, pero nunca
+                # más de verify_max_every: si el cambio de tema no se oyó (sin
+                # silencio claro), esta es la red de seguridad.
+                every = min(cfg.verify_every * min(4, 2**self.verify_streak), max(cfg.verify_every, cfg.verify_max_every))
+                self.next_verify = now + every
                 self._launch(now, "verify", cfg.verify_window)
 
         # --- en reposo pero sigue sonando algo que no es el ruido de fondo
