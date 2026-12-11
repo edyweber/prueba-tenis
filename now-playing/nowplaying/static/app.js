@@ -79,6 +79,11 @@ function statusText(s) {
   const missed = z.result === "miss" || z.result === "doubtful";
   if (z.retry_in > 0) {
     if (s.status === "playing" && z.source === "audd") return ["Identificado con AudD", ""];
+    // Sin búsqueda en curso no se consulta a nadie: no mostrar respuestas
+    // viejas de AudD como si estuviera preguntando.
+    if (!s.searching) {
+      return [s.status === "playing" ? "Identificado · Shazam bloqueado" : "En reposo · Shazam bloqueado", ""];
+    }
     const fb = {
       asking: " · preguntando a AudD",
       miss: " · AudD no lo reconoce",
