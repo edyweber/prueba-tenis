@@ -144,6 +144,7 @@ class Engine:
         recognizer: Recognizer,
         *,
         fallback: Recognizer | None = None,
+        detector=None,
         clock: Callable[[], float] = time.monotonic,
         on_event: Callable[[str, dict], None] | None = None,
     ):
@@ -157,6 +158,7 @@ class Engine:
         # Qué pasó con AudD, para el indicador: "asking" | "match" | "miss" | "off"
         self.fallback_state: str | None = None
         self.fallback_misses = 0  # "no lo conozco" seguidos de AudD
+        self.fallback_pauses = 0  # pausas seguidas por no reconocer nada
         self.fallback_times: list[float] = []  # consultas a AudD en la última hora
         self.fallback_state_at = -math.inf
         self.clock = clock
@@ -213,7 +215,22 @@ class Engine:
         self.change = ChangeDetector(buffer.samplerate)
         self.change._threshold = cfg.change_threshold
         self.stats = {"requests": 0, "matches": 0, "misses": 0, "errors": 0}
+        # Reintentos en reposo que no reconocieron nada: cada uno espera el
+        # doble (la app está prendida todo el día).
+        self.probe_misses = 0
+        self.rise_base: float | None = None  # nivel de fondo antes de la subida
+        # Tope diario de consultas a Shazam (últimas 24 h) y resumen por hora.
+        self.request_times: list[float] = []
+        self.hour_mark = clock()
+        self.hour_stats = dict(self.stats)
         self._max_skew = cfg.max_skew if cfg.max_skew else None
+        # Detector local de música: sin música no se consulta a nadie.
+        self.detector = detector
+        self.music_seen_at = -math.inf  # último análisis que dijo "música"
+        self.music_at = -math.inf  # último análisis (lanzado)
+        self.music_last: tuple[float, str] | None = None
+        self.music_busy = False
+        self.music_now: bool | None = None  # para loguear solo los cambios
 
     # ------------------------------------------------------------------ estado
     def position(self) -> float | None:
@@ -282,9 +299,21 @@ class Engine:
                 log.exception("error en tick")
             await asyncio.sleep(self.cfg.tick_seconds)
 
+    def _hourly_summary(self, now: float) -> None:
+        if now - self.hour_mark < 3600:
+            return
+        d = {k: self.stats.get(k, 0) - self.hour_stats.get(k, 0) for k in ("requests", "matches", "misses", "errors", "fallback")}
+        log.info(
+            "Última hora: %d consultas a Shazam (%d reconocidas, %d sin resultado, %d bloqueos/errores), %d a AudD; %d en 24 h",
+            d["requests"], d["matches"], d["misses"], d["errors"], d["fallback"], len(self.request_times),
+        )
+        self.hour_mark = now
+        self.hour_stats = dict(self.stats)
+
     def tick(self) -> None:
         cfg = self.cfg
         now = self.clock()
+        self._hourly_summary(now)
         level = self.level_db = self.buffer.level_db(0.4)
         if self.status == "idle" and self.session is None:
             if self.floor_db is None or level < self.floor_db:
@@ -327,11 +356,39 @@ class Engine:
             if self.in_sound and quiet >= cfg.gap_seconds:
                 self.in_sound = False
                 log.info("Silencio (fin de tema / pausa)")
+                self.probe_misses = 0
                 self.session = None  # lo que estaba buscando ya terminó
                 if self.status == "playing":
                     self._emit("gap")
             if quiet >= cfg.idle_after and self.status != "idle":
                 self._go_idle()
+
+        self._check_music(now)
+
+        # --- buscando, pero lo que se oye no es música: no gastar consultas
+        s = self.session
+        if (
+            s is not None
+            and self.music_gate
+            and self.status != "playing"
+            and now - s.start >= cfg.music_wait
+            and self.music_seen_at < s.start
+            and self.music_last is not None
+        ):
+            log.info("No suena música (se oye: %s); no consulto", self.music_last[1])
+            self._drop_session(now)
+
+        # --- tema en pantalla, pero hace rato que no suena música (terminó y
+        #     siguió la tele o una charla, sin silencio de por medio)
+        if (
+            self.status == "playing"
+            and self.music_gate
+            and self.music_last is not None
+            and self.matched_at is not None
+            and now - max(self.music_seen_at, self.matched_at) >= cfg.music_lost
+        ):
+            log.info("Ya no suena música (se oye: %s); vuelvo al reloj", self.music_last[1])
+            self._go_idle()
 
         # --- buscando hace mucho sin reconocer nada
         if (
@@ -346,7 +403,9 @@ class Engine:
                 self.session = None
             else:
                 log.info("No reconozco lo que suena (%.0fs buscando); vuelvo al reloj", now - self.session.start)
+                self.probe_misses += 1
                 self._go_idle()
+                self.next_probe = now + min(cfg.probe_backoff_max, cfg.idle_probe_every * 2 ** (self.probe_misses - 1))
 
         # --- tema en pantalla que ya no se confirma y sin silencio de por medio
         if self.status == "playing" and self.in_sound and self.last_confirmed is not None:
@@ -382,8 +441,12 @@ class Engine:
                 # más de verify_max_every: si el cambio de tema no se oyó (sin
                 # silencio claro), esta es la red de seguridad.
                 every = min(cfg.verify_every * min(4, 2**self.verify_streak), max(cfg.verify_every, cfg.verify_max_every))
-                self.next_verify = now + every
-                self._launch(now, "verify", cfg.verify_window)
+                if self._launch(now, "verify", cfg.verify_window):
+                    self.next_verify = now + every
+                elif not self._is_music(now):
+                    self.next_verify = now + cfg.music_check_every  # sin música: no verifica
+                else:
+                    self.next_verify = now + every
 
         # --- en reposo pero sigue sonando algo que no es el ruido de fondo
         #     (p.ej. un tema que Shazam no reconoció y después otro): reintentar
@@ -398,18 +461,32 @@ class Engine:
 
         # --- intentos programados de la sesión activa
         s = self.session
+        if s is not None and self.status != "playing" and s.reason in ("onset", "level-rise", "music") and (
+            (s.due and now >= s.due[0]) or (now - s.start >= cfg.fallback_after and now < self.backoff_until)
+        ):
+            # Antes de consultar: ¿sigue sonando? Un ruido corto (puerta, una
+            # frase) no vale una consulta.
+            recent = self.buffer.level_db(3.0)
+            need = cfg.silence_db
+            if s.reason == "level-rise" and self.rise_base is not None:
+                need = max(need, self.rise_base + cfg.onset_rise_db / 2)
+            if recent <= need:
+                log.info("Fue un ruido corto (%.1f dBFS); no consulto", recent)
+                self._drop_session(now)
+                s = None
         if (
             s is not None
             and s.fallback_used < cfg.fallback_per_session
             and now < self.backoff_until
             and now - s.start >= cfg.fallback_after
+            and self._is_music(now)
             and self._fallback_ok(now)
         ):
             # Shazam bloqueado y buscando un tema: una consulta a AudD.
             s.fallback_used += 1
             self._launch(now, "session", min(max(now - s.start, cfg.min_window), cfg.max_window), fallback=True)
         if s is not None and s.due and now >= s.due[0]:
-            if self._can_request(now):
+            if self._is_music(now) and self._can_request(now):
                 s.due.pop(0)
                 window = min(max(now - s.start, cfg.min_window), cfg.max_window)
                 self._launch(now, "session", window)
@@ -432,6 +509,8 @@ class Engine:
             elif now - self.rise_since >= 1.0:
                 start = self.rise_since
                 self.rise_since = None
+                if self.session is None:
+                    self.rise_base = self.ambient_ref
                 self.ambient_ref = level
                 # Si ya está buscando, no reiniciar: la música con dinámica
                 # (sube y baja) reiniciaba la búsqueda una y otra vez.
@@ -457,6 +536,14 @@ class Engine:
             self.status = "listening"
         log.info("Buscando tema (%s)", reason)
         self._emit("searching", reason=reason)
+
+    def _drop_session(self, now: float) -> None:
+        """Búsqueda abandonada sin consultar (no era música)."""
+        self.session = None
+        self.next_probe = max(self.next_probe if self.next_probe < math.inf else -math.inf, now + 5.0)
+        if self.status == "listening":
+            self.status = "idle"
+            self._emit("idle")
 
     def _go_idle(self) -> None:
         log.info("Reposo")
@@ -484,12 +571,82 @@ class Engine:
         self._emit("idle")
 
     # --------------------------------------------------------- pedidos
+    @property
+    def music_gate(self) -> bool:
+        d = self.detector
+        return bool(self.cfg.music_detect and d is not None and getattr(d, "available", True))
+
+    def _is_music(self, now: float) -> bool:
+        return not self.music_gate or now - self.music_seen_at <= self.cfg.music_hold
+
+    def _check_music(self, now: float) -> None:
+        """Lanza un análisis local cada music_check_every mientras haga falta
+        saber si suena música (buscando, en reposo con sonido, o por
+        verificar el tema en pantalla)."""
+        if not self.music_gate or self.music_busy or not self.in_sound:
+            return
+        urgent = (
+            (self.session is not None and self.status != "playing")
+            or self.status == "idle"
+            or (self.status == "playing" and (now >= self.next_verify - 4.0 or self.session is not None))
+        )
+        # Con un tema en pantalla alcanza con mirar cada 10 s (para notar que
+        # terminó y siguió la tele / una charla).
+        every = self.cfg.music_check_every if urgent else 10.0
+        if now - self.music_at < every:
+            return
+        samples = self.buffer.latest(self.cfg.music_window)
+        if len(samples) < self.buffer.samplerate * 1.0:
+            return
+        self.music_at = now
+        self.music_busy = True
+        asyncio.ensure_future(self._run_music_check(now, samples))
+
+    async def _run_music_check(self, started: float, samples) -> None:
+        try:
+            res = await self.detector.analyze(samples, self.buffer.samplerate)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Detector de música falló: %s", e)
+            res = None
+        finally:
+            self.music_busy = False
+        if res is None:
+            return
+        score, top = res
+        self.music_last = (score, top)
+        is_music = score >= self.cfg.music_threshold
+        if is_music:
+            self.music_seen_at = started
+        if is_music != self.music_now:
+            self.music_now = is_music
+            if is_music:
+                log.info("Suena música (%.2f)", score)
+                now = self.clock()
+                if self.status == "idle" and self.session is None and now >= self.next_probe:
+                    # Empezó música sin cambio de volumen (p.ej. después de
+                    # una charla al mismo nivel): buscar ya.
+                    self.next_probe = now + self.cfg.idle_probe_every
+                    self._start_session(now, "music")
+            else:
+                log.info("No es música (se oye: %s, %.2f)", top, score)
+
     def _refill(self, now: float) -> None:
         if now < self.tokens_at:
             return
         rate = self.cfg.requests_per_minute / 60.0
         self.tokens = min(float(self.cfg.request_burst), self.tokens + (now - self.tokens_at) * rate)
         self.tokens_at = now
+
+    def _under_daily_cap(self, now: float) -> bool:
+        if self.request_times and now - self.request_times[0] >= 86400:
+            self.request_times = [t for t in self.request_times if now - t < 86400]
+        if len(self.request_times) >= self.cfg.max_requests_per_day:
+            if not getattr(self, "_cap_logged", False):
+                log.warning("Tope diario de consultas a Shazam (%d) alcanzado", self.cfg.max_requests_per_day)
+                self._cap_logged = True
+            return False
+        self._cap_logged = False
+        return True
 
     def _can_request(self, now: float) -> bool:
         self._refill(now)
@@ -498,6 +655,7 @@ class Engine:
             and now - self.last_request >= self.cfg.min_request_interval
             and now >= self.backoff_until
             and now >= getattr(self.recognizer, "not_before", -math.inf)
+            and self._under_daily_cap(now)
             and self.tokens >= 1.0
         )
 
@@ -516,6 +674,8 @@ class Engine:
         return available is None or available()
 
     def _launch(self, now: float, kind: str, window: float, fallback: bool = False) -> bool:
+        if not self._is_music(now):
+            return False
         if fallback:
             if not self._fallback_ok(now):
                 return False
@@ -543,6 +703,7 @@ class Engine:
             self.stats["fallback"] = self.stats.get("fallback", 0) + 1
         else:
             self.last_request = now
+            self.request_times.append(now)
             self.tokens -= 1.0
             self.stats["requests"] += 1
         wav = to_wav_bytes(samples, self.buffer.samplerate)
@@ -580,12 +741,18 @@ class Engine:
         if att.fallback:
             self.fallback_state, self.fallback_state_at = ("match" if match else "miss"), self.clock()
             self.fallback_misses = 0 if match else self.fallback_misses + 1
+            if match:
+                self.fallback_pauses = 0
             if self.fallback_misses >= self.cfg.fallback_pause_after_misses:
                 # Ni Shazam ni AudD lo conocen: probablemente no es música
                 # (tele, charla). No gastar consultas pagas por un rato.
-                self.fallback_misses = 0
-                self.fallback_off_until = self.clock() + self.cfg.fallback_pause
-                log.info("AudD no reconoce lo que suena; no lo consulto por %.0f min", self.cfg.fallback_pause / 60)
+                # Cada pausa seguida dura el doble (hasta 4 h); después de una
+                # pausa, un solo "no lo conozco" ya vuelve a pausar.
+                self.fallback_pauses += 1
+                self.fallback_misses = self.cfg.fallback_pause_after_misses - 1
+                pause = min(4 * 3600.0, self.cfg.fallback_pause * 2 ** (self.fallback_pauses - 1))
+                self.fallback_off_until = self.clock() + pause
+                log.info("AudD no reconoce lo que suena; no lo consulto por %.0f min", pause / 60)
             log.info("AudD (intento #%d) → %s", att.id, f"{match.track.artist} — {match.track.title}" if match else "no lo reconoce")
         # Shazam responde: bajar la espera a la mitad por cada 5 min sin bloqueos.
         now = self.clock()
@@ -636,6 +803,10 @@ class Engine:
         same = match is not None and self.current is not None and same_song(match.track, self.current)
 
         if match is None:
+            if att.kind == "probe" and self.status == "idle":
+                self.probe_misses += 1
+                wait = min(self.cfg.probe_backoff_max, self.cfg.idle_probe_every * 2 ** (self.probe_misses - 1))
+                self.next_probe = max(self.next_probe, now + wait)
             if self.session is not None and att.kind == "session" and att.session == self.session.id:
                 self.session.misses += 1
             if self.status == "playing":
@@ -739,6 +910,7 @@ class Engine:
         self.ambient_ref = None
         self.last_confirmed = self.clock()
         self.misses_since_confirm = 0
+        self.probe_misses = 0
         self.verify_streak = 0
         self.change._threshold = self.cfg.change_threshold
         self.next_probe = math.inf

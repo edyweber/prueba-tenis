@@ -18,6 +18,9 @@ idle_after = 8.0
 attempt_at = [5.0, 10.0, 16.0]
 # Verificación periódica con un tema en pantalla (para música sin silencios).
 verify_every = 60.0
+# Detector local de música: no consulta a Shazam por charlas, tele o ruidos.
+music_detect = true
+music_threshold = 0.3
 # Detector de cambio de tema por timbre. Subí el umbral si dispara de más.
 change_detection = true
 change_threshold = 4.5

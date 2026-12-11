@@ -66,7 +66,7 @@ class FakeShazam:
         while self.clock() < now + self.latency:
             await asyncio.sleep(0)
         key, song_start = self.song_at(now - 0.01)
-        if key is None or key == "?":
+        if key is None or key == "?" or key.startswith("~"):
             return None
         usable = now - max(start, song_start)
         if usable < self.need - 1e-6:
@@ -514,7 +514,7 @@ class FakeAudD:
         for _ in range(3):
             await asyncio.sleep(0)
         key, start = self.shz.song_at(now - 0.01)
-        if key is None or key == "?":
+        if key is None or key == "?" or key.startswith("~"):
             return None
         return Match(track=Track(key="audd:" + key, title=key.upper(), artist="X", source="audd"), offset=0.0)
 
@@ -680,3 +680,82 @@ async def test_verify_mismatch_near_known_end_switches_at_once():
     news = [(t, d["track"]["key"]) for t, k, d in events if k == "track" and d.get("new")]
     tb = [t for t, k in news if k == "b"][0]
     assert tb - 200.0 < 130, news
+
+
+# --- Detector local de música: sin música no se consulta.
+
+
+class FakeDetector:
+    """Dice "música" donde el timeline tiene un tema (o "?"), y "Speech"
+    donde hay una clave que empieza con "~" (gente hablando, tele, ruidos)."""
+
+    def __init__(self, shz, available=True):
+        self.shz = shz
+        self.available = available
+        self.calls = 0
+
+    async def analyze(self, samples, sr):
+        self.calls += 1
+        key, _ = self.shz.song_at(self.shz.clock() - 0.5)
+        if key is None or key.startswith("~"):
+            return 0.02, "Speech"
+        return 0.9, "Music"
+
+
+def make_det(timeline, **kw):
+    eng, shz, events, clock, run = make(timeline, **kw)
+    det = FakeDetector(shz)
+    eng.detector = det
+    return eng, shz, det, events, clock, run
+
+
+@pytest.mark.asyncio
+async def test_talking_never_queries_shazam():
+    # Media hora de charla / tele en la habitación, con subidas de volumen.
+    tl = [(k * 60.0 + 5.0, k * 60.0 + 35.0, "~talk", 0.2) for k in range(30)]
+    eng, shz, det, events, clock, run = make_det(tl, **NOISY)
+    await run(1800)
+    assert shz.calls == [], shz.calls
+    assert eng.status == "idle"
+    assert det.calls > 0
+
+
+@pytest.mark.asyncio
+async def test_music_with_detector_still_recognized_fast():
+    eng, shz, det, events, clock, run = make_det([(2.0, 300.0, "a")], need=3.0, latency=0.8)
+    await run(20)
+    t = first_track_time(events, "a")
+    assert t is not None and t - 2.0 < 5.0, t
+
+
+@pytest.mark.asyncio
+async def test_talk_then_music_recognized():
+    tl = [(2.0, 40.0, "~talk", 0.2), (40.0, 300.0, "a", 0.2)]
+    eng, shz, det, events, clock, run = make_det(tl, **NOISY)
+    await run(120)
+    t = first_track_time(events, "a")
+    assert t is not None and t - 40.0 < 40.0, t
+    assert all(c[0] >= 40.0 for c in shz.calls), shz.calls
+
+
+@pytest.mark.asyncio
+async def test_no_verify_while_only_talk_after_track():
+    # Termina el tema y sigue la tele sin silencio: no se gastan
+    # verificaciones en la tele.
+    tl = [(1.0, 100.0, "a"), (100.0, 1000.0, "~tv")]
+    eng, shz, det, events, clock, run = make_det(tl)
+    await run(1000)
+    late = [c for c in shz.calls if c[0] > 110.0]
+    assert late == [], late
+    # y el tema sale de pantalla al rato
+    assert eng.status == "idle" and eng.current is None
+    idle_at = next(t for t, k, d in events if k == "idle" and t > 100.0)
+    assert idle_at < 175.0, idle_at
+
+
+@pytest.mark.asyncio
+async def test_detector_unavailable_works_as_before():
+    eng, shz, events, clock, run = make([(2.0, 300.0, "a")])
+    eng.detector = FakeDetector(shz, available=False)
+    await run(20)
+    assert first_track_time(events, "a") is not None

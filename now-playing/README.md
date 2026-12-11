@@ -101,12 +101,15 @@ sin `--demo` se prueba el reconocimiento de punta a punta. Tests:
 |---|---|
 | `engine.silence_db` | umbral de silencio (calibrar con `levels`) |
 | `engine.relative_drop_db` / `engine.floor_margin_db` | silencio relativo: aunque haya ruido de fondo, cuenta como silencio si el nivel cae 15 dB respecto de la música y queda cerca del ruido de la habitación |
-| `engine.give_up_after` | sin tema en pantalla: si no reconoce nada en este tiempo, deja de buscar (45 s), siempre que Shazam haya contestado "no lo conozco" al menos `give_up_misses` veces (4); si Shazam está bloqueando, no se rinde |
+| `engine.give_up_after` | sin tema en pantalla: si no reconoce nada en este tiempo, deja de buscar (45 s), siempre que Shazam haya contestado "no lo conozco" al menos `give_up_misses` veces (2); si Shazam está bloqueando, no se rinde |
 | `engine.request_burst` / `engine.requests_per_minute` | presupuesto de consultas a Shazam: hasta 2 seguidas al arrancar un tema y en promedio 2 por minuto (Shazam bloquea con más). Si Shazam bloquea seguido, bajá `requests_per_minute` |
 | `engine.rate_limit_backoff` / `engine.rate_limit_max` | espera cuando Shazam bloquea: 60 s, se duplica si vuelve a bloquear (hasta 600 s) y baja a la mitad cada 5 min sin bloqueos |
 | `recognizer.audd_token` / `recognizer.audd_daily_limit` | respaldo pago [AudD](https://audd.io) (300 consultas gratis): se usa solo mientras Shazam bloquea, una vez por tema y como mucho 1 por minuto, con tope diario (25). El uso queda en `~/.local/share/now-playing/audd_usage.json` |
 | `engine.lost_after` | con un tema en pantalla que ya no se puede confirmar y sin silencio (p.ej. sigue la tele): lo saca tras este tiempo (180 s; antes si se conoce la duración) |
-| `engine.idle_probe_every` | en reposo pero con música sonando (p.ej. después de un tema que Shazam no reconoció): reintenta cada N s (30) |
+| `engine.idle_probe_every` / `engine.probe_backoff_max` | en reposo pero con música sonando (p.ej. después de un tema que Shazam no reconoció): reintenta a los 30 s, y cada reintento fallido espera el doble (hasta 10 min) |
+| `engine.music_detect` / `engine.music_threshold` | detector local de música (YAMNet, sin internet, ~4 MB, incluido): solo consulta a Shazam / AudD cuando lo que se oye es música; charlas, tele y ruidos de la casa no gastan consultas. Probarlo con `.venv/bin/python -m nowplaying music` (con la app detenida). Si no está instalado `ai-edge-litert`, la app funciona sin filtro |
+| `engine.music_lost` | con un tema en pantalla: si pasan 60 s sin oír música (sigue la tele sin silencio), vuelve al reloj |
+| `engine.max_requests_per_day` | tope de seguridad de consultas a Shazam en 24 h (300); cada hora el log resume cuántas hubo |
 | `engine.gap_seconds` | silencio mínimo entre temas (vinilo: 1–2 s) |
 | `engine.attempt_at` | cuándo se disparan los intentos superpuestos |
 | `engine.verify_every` | verificación periódica con un tema en pantalla |

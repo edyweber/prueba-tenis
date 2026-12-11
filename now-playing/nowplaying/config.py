@@ -38,7 +38,7 @@ class EngineConfig:
     give_up_after: float = 45.0
     # ...y además tiene que haber recibido esta cantidad de respuestas reales
     # "no lo conozco" de Shazam (si Shazam está bloqueado, no se rinde).
-    give_up_misses: int = 4
+    give_up_misses: int = 2
     # Con un tema en pantalla que no se puede volver a confirmar y sin silencio
     # (p.ej. después del tema sigue la tele): sacarlo tras este tiempo. Si se
     # conoce la duración, lo saca antes: 15 s después del final previsto.
@@ -80,6 +80,23 @@ class EngineConfig:
     # bloquear (hasta rate_limit_max) y baja a la mitad con cada respuesta buena.
     rate_limit_backoff: float = 60.0
     rate_limit_max: float = 600.0
+    # Tope de seguridad: consultas a Shazam en 24 h.
+    max_requests_per_day: int = 300
+    # En reposo con sonido, cada reintento que no reconoce nada espera el
+    # doble (idle_probe_every, x2, x4... hasta probe_backoff_max).
+    probe_backoff_max: float = 600.0
+    # Detector local de música (YAMNet, sin internet): solo se consulta a
+    # Shazam / AudD cuando lo que se oye es música, no voces, tele ni ruidos.
+    # music_threshold: puntaje mínimo (0..1). music_wait: segundos que una
+    # búsqueda espera a oír música antes de abandonarse sin consultar.
+    music_detect: bool = True
+    music_threshold: float = 0.3
+    music_check_every: float = 2.0
+    music_window: float = 4.0
+    music_hold: float = 6.0
+    music_wait: float = 20.0
+    # Con un tema en pantalla: si pasa este tiempo sin oír música, lo saca.
+    music_lost: float = 60.0
     # Respaldo (AudD) mientras Shazam bloquea: una consulta por búsqueda, con
     # al menos esta cantidad de segundos de audio, y nunca más seguido que
     # fallback_min_interval. Con música sin reconocer en reposo: cada

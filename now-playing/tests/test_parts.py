@@ -183,3 +183,33 @@ def test_shazam_requests_keep_a_steady_identity(tmp_path):
     assert sent[0][2]["timezone"] == "America/Argentina/Buenos_Aires"
     assert ShazamRecognizer(install_id_file=str(idfile)).install_id == idfile.read_text()
     assert sent  # y respeta "retryms": queda registrado cuándo se puede volver a preguntar
+
+
+# --- Detector local de música
+
+
+def test_music_detector_without_model_is_unavailable(tmp_path):
+    from nowplaying.musicdetect import MusicDetector
+
+    d = MusicDetector(tmp_path / "no-existe.tflite")
+    assert not d.available
+    assert d.scores(np.zeros(16000, dtype=np.float32), 16000) is None
+
+
+def test_resample_length():
+    from nowplaying.musicdetect import resample
+
+    x = np.zeros(44100, dtype=np.float32)
+    assert abs(len(resample(x, 44100)) - 16000) <= 1
+
+
+def test_music_detector_real_model_if_installed():
+    pytest.importorskip("ai_edge_litert")
+    from nowplaying.musicdetect import MusicDetector
+
+    d = MusicDetector()
+    assert d.available and len(d.labels) == 521
+    rng = np.random.default_rng(0)
+    noise = (0.05 * rng.standard_normal(4 * 16000)).astype(np.float32)
+    score, top = d._analyze(noise, 16000)
+    assert score < 0.3, (score, top)
