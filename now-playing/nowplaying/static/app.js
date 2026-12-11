@@ -103,8 +103,18 @@ function statusText(s) {
   return ["En reposo", ""];
 }
 
+// Lo que oye el detector local (YAMNet): alterna con el estado cada 4 s.
+function hearText(s) {
+  const h = (s.shazam || {}).hear;
+  if (!h) return null;
+  const pct = h.score != null ? ` · ${Math.round(h.score * 100)}%` : "";
+  return [`Oigo: ${h.text}${h.music ? pct : ""}`, ""];
+}
+
 function renderStatus() {
-  const [txt, tone] = statusText(state);
+  let [txt, tone] = statusText(state);
+  const hear = hearText(state);
+  if (hear && Math.floor(Date.now() / 4000) % 2 === 1) [txt, tone] = hear;
   const el = $("status");
   if ($("status-text").textContent !== txt) $("status-text").textContent = txt;
   el.classList.toggle("warn", tone === "warn");
@@ -227,5 +237,6 @@ setInterval(loadDisplay, 5 * 60 * 1000); // ver fotos nuevas en la carpeta
 
 tickClock();
 setInterval(tickClock, 1000);
+setInterval(renderStatus, 1000); // alternar estado / lo que oye
 setInterval(tickProgress, 500);
 connect();

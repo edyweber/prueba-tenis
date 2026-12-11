@@ -229,6 +229,7 @@ class Engine:
         self.music_seen_at = -math.inf  # último análisis que dijo "música"
         self.music_at = -math.inf  # último análisis (lanzado)
         self.music_last: tuple[float, str] | None = None
+        self.music_last_at = -math.inf
         self.music_busy = False
         self.music_now: bool | None = None  # para loguear solo los cambios
 
@@ -250,6 +251,24 @@ class Engine:
             "in_sound": self.in_sound,
             "fallback": self._fallback_info(now),
             "source": self.current.source if self.current else None,
+            "hear": self._hear_info(now),
+        }
+
+    def _hear_info(self, now: float) -> dict | None:
+        """Qué oye el detector local, para mostrarlo en el indicador."""
+        if not self.music_gate:
+            return None
+        if not self.in_sound:
+            return {"text": "silencio", "music": False}
+        if self.music_last is None or now - self.music_last_at > 15.0:
+            return None
+        from .musicdetect import describe
+
+        score, top = self.music_last
+        return {
+            "text": describe(score, top, self.cfg.music_threshold),
+            "music": score >= self.cfg.music_threshold,
+            "score": round(score, 2),
         }
 
     def _fallback_info(self, now: float) -> str | None:
@@ -614,6 +633,7 @@ class Engine:
             return
         score, top = res
         self.music_last = (score, top)
+        self.music_last_at = self.clock()
         is_music = score >= self.cfg.music_threshold
         if is_music:
             self.music_seen_at = started

@@ -139,5 +139,31 @@ class MusicDetector:
         return await asyncio.to_thread(self._analyze, samples, samplerate)
 
 
+SPEECH_LABELS = {
+    "Speech", "Child speech", "Conversation", "Narration", "Babbling", "Shout",
+    "Yell", "Whispering", "Laughter", "Giggle", "Chuckle", "Crying",
+}
+TV_LABELS = {"Television", "Radio"}
+BACKGROUND_LABELS = {
+    "Silence", "White noise", "Pink noise", "Static", "Noise", "Hum",
+    "Mains hum", "Environmental noise", "Inside, small room",
+    "Inside, large room or hall", "Field recording", "Air conditioning",
+    "Mechanical fan", "Throbbing", "Vibration",
+}
+
+
+def describe(score: float, top: str, threshold: float) -> str:
+    """Qué se oye, en castellano, para la pantalla."""
+    if score >= threshold:
+        return "música"
+    if top in SPEECH_LABELS:
+        return "voces"
+    if top in TV_LABELS:
+        return "tele / radio"
+    if top in BACKGROUND_LABELS:
+        return "ruido de fondo"
+    return f"ruido ({top})"
+
+
 def load_labels(path: str | Path) -> list[str]:
     return [l.strip() for l in Path(path).read_text().splitlines() if l.strip()]

@@ -759,3 +759,16 @@ async def test_detector_unavailable_works_as_before():
     eng.detector = FakeDetector(shz, available=False)
     await run(20)
     assert first_track_time(events, "a") is not None
+
+
+@pytest.mark.asyncio
+async def test_hear_info_for_display():
+    tl = [(2.0, 30.0, "~talk", 0.2), (30.0, 300.0, "a", 0.2)]
+    eng, shz, det, events, clock, run = make_det(tl, **NOISY)
+    await run(20)
+    assert eng.shazam_info()["hear"]["text"] == "voces"
+    await run(40)
+    h = eng.shazam_info()["hear"]
+    assert h["text"] == "música" and h["music"]
+    eng.detector = None
+    assert eng.shazam_info()["hear"] is None
