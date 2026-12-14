@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="grid-2">
+  <div class="card">
+    <h2>1. Nueva campaña</h2>
+    <p class="muted">Subí un archivo CSV con una columna de teléfonos (y las columnas que quieras usar en el mensaje, por ejemplo <em>nombre</em>).</p>
+    <form action="/campaigns" method="post" enctype="multipart/form-data" class="stack">
+      <label>Nombre de la campaña
+        <input type="text" name="name" placeholder="Ej: Recordatorio diciembre">
+      </label>
+      <label>Archivo CSV
+        <input type="file" name="file" accept=".csv,.txt,text/csv" required>
+      </label>
+      <button class="btn primary" type="submit">Subir y continuar →</button>
+    </form>
+    <details class="help">
+      <summary>¿Cómo tiene que ser el CSV?</summary>
+      <pre>nombre;telefono;fecha
+Ana;+54 9 11 2345-6789;15/12
+Juan;5491187654321;16/12</pre>
+      <p>Separador coma o punto y coma (se detecta solo). Los números sin código de país se completan con <strong>+{{ settings.default_country_code or '?' }}</strong>.</p>
+    </details>
+  </div>
+  <div class="card">
+    <h2>Número emisor</h2>
+    {% if phone %}
+      <dl class="kv">
+        <dt>Número</dt><dd>{{ phone.display_phone_number }}</dd>
+        <dt>Nombre</dt><dd>{{ phone.verified_name }}</dd>
+        <dt>Calidad</dt><dd><span class="quality q-{{ (phone.quality_rating or '')|lower }}">{{ {'GREEN':'Alta','YELLOW':'Media','RED':'Baja'}.get(phone.quality_rating, phone.quality_rating or '—') }}</span></dd>
+        <dt>Límite diario</dt><dd>{{ (phone.messaging_limit_tier or '—')|replace('TIER_','')|replace('UNLIMITED','Ilimitado') }} personas distintas / 24 h</dd>
+      </dl>
+    {% else %}
+      <p class="flash error">No se pudo leer el número: {{ phone_error }}</p>
+    {% endif %}
+    <p class="muted small">Bajas registradas: <a href="/optouts">{{ optout_count }}</a>. Esos números se saltean siempre.</p>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Campañas</h2>
+  {% if campaigns %}
+  <table class="table">
+    <thead><tr><th>Nombre</th><th>Creada (UTC)</th><th>Plantilla</th><th>Estado</th><th class="num">Contactos</th><th class="num">Enviados</th><th class="num">Leídos</th><th class="num">Fallidos</th></tr></thead>
+    <tbody>
+    {% for c in campaigns %}
+      <tr>
+        <td><a href="/campaigns/{{ c.id }}">{{ c.name }}</a></td>
+        <td>{{ c.created_at }}</td>
+        <td>{{ c.template.name if c.template else '—' }}</td>
+        <td><span class="pill s-{{ c.status }}">{{ status_labels[c.status] }}</span></td>
+        <td class="num">{{ c.counts.total }}</td>
+        <td class="num">{{ c.counts.sent + c.counts.delivered + c.counts.read }}</td>
+        <td class="num">{{ c.counts.read }}</td>
+        <td class="num">{{ c.counts.failed }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Todavía no hay campañas.</p>
+  {% endif %}
+</section>
+{% endblock %}

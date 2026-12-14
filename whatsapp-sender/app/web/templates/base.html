@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Envíos de WhatsApp{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a href="/" class="brand"><span class="logo">✆</span> Envíos de WhatsApp</a>
+    <nav>
+      <a href="/">Campañas</a>
+      <a href="/optouts">Bajas</a>
+    </nav>
+  </header>
+  {% if settings.demo_mode %}
+  <div class="banner demo">
+    <strong>Modo demo:</strong> no se envía nada a WhatsApp, los envíos se simulan.
+    {% if settings.missing_credentials %}Para enviar de verdad, completá en el archivo <code>.env</code>: {{ settings.missing_credentials | join(', ') }}.{% else %}Poné <code>DEMO_MODE=false</code> en el <code>.env</code>.{% endif %}
+  </div>
+  {% endif %}
+  <main class="container">
+    {% if request.query_params.get('msg') %}<div class="flash ok">{{ request.query_params.get('msg') }}</div>{% endif %}
+    {% if request.query_params.get('err') %}<div class="flash error">{{ request.query_params.get('err') }}</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

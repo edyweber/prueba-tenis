@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}{{ campaign.name }}{% endblock %}
+{% block content %}
+<p><a href="/">← Campañas</a></p>
+<div class="row between">
+  <h1>{{ campaign.name }} <span class="pill s-{{ campaign.status }}" id="camp-status">{{ status_labels[campaign.status] }}</span></h1>
+  <div class="row">
+    {% if campaign.status != 'sending' %}<a class="btn" href="/campaigns/{{ campaign.id }}/configure">Configurar</a>{% endif %}
+    <a class="btn" href="/campaigns/{{ campaign.id }}/export.csv">Descargar resultados (CSV)</a>
+  </div>
+</div>
+
+{% if campaign.last_error %}<div class="flash error">{{ campaign.last_error }}</div>{% endif %}
+
+<section class="stats" id="stats" data-sending="{{ 1 if campaign.status == 'sending' else 0 }}" data-url="/campaigns/{{ campaign.id }}/progress">
+  <div class="stat"><span data-k="total">{{ counts.total }}</span><small>Filas</small></div>
+  <div class="stat"><span data-k="skipped">{{ counts.skipped }}</span><small>Descartados</small></div>
+  <div class="stat"><span data-k="pending">{{ counts.pending }}</span><small>Pendientes</small></div>
+  <div class="stat"><span data-k="sent">{{ counts.sent }}</span><small>Enviados</small></div>
+  <div class="stat ok"><span data-k="delivered">{{ counts.delivered }}</span><small>Entregados</small></div>
+  <div class="stat ok"><span data-k="read">{{ counts.read }}</span><small>Leídos</small></div>
+  <div class="stat bad"><span data-k="failed">{{ counts.failed }}</span><small>Fallidos</small></div>
+</section>
+{% set done = counts.processed %}
+{% set base = counts.valid or 1 %}
+<div class="progress"><div class="bar" id="bar" style="width: {{ (100 * done / base)|round(1) }}%"></div></div>
+
+{% if not campaign.template %}
+  <div class="card"><p>Falta elegir la plantilla. <a class="btn primary" href="/campaigns/{{ campaign.id }}/configure">Configurar →</a></p></div>
+{% else %}
+<section class="grid-2">
+  <div class="card">
+    <h3>Vista previa · <span class="muted">{{ campaign.template.name }} ({{ campaign.template.language }})</span></h3>
+    {% for p in previews %}
+      <div class="preview">
+        <div class="muted small">Para +{{ p.phone or '?' }}</div>
+        <div class="bubble">
+          {% if p.msg.header_media %}<div class="media">{{ p.msg.header_media }}</div>{% endif %}
+          {% if p.msg.header %}<strong>{{ p.msg.header }}</strong>{% endif %}
+          <p>{{ p.msg.body }}</p>
+          {% if p.msg.footer %}<p class="footer">{{ p.msg.footer }}</p>{% endif %}
+          {% for b in p.msg.buttons %}<div class="wbtn">{{ b }}</div>{% endfor %}
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+
+  <div class="card stack">
+    <h3>3. Enviar</h3>
+    {% if campaign.status == 'sending' %}
+      <p>Enviando… podés cerrar esta página, el envío sigue en el servidor.</p>
+      <form method="post" action="/campaigns/{{ campaign.id }}/pause"><button class="btn warn">⏸ Pausar</button></form>
+    {% else %}
+      <form method="post" action="/campaigns/{{ campaign.id }}/test" class="row">
+        <input type="tel" name="phone" placeholder="Tu número, ej: +54 9 11 …" required>
+        <button class="btn">Enviarme una prueba</button>
+      </form>
+      {% if counts.pending %}
+        {% if limit and counts.pending > limit %}
+          <div class="flash warn">Vas a enviar a {{ counts.pending }} personas y el límite actual de tu número es {{ limit }} personas distintas cada 24 h. Los que superen el límite van a fallar: conviene dividir la lista o pedir a Meta un límite mayor.</div>
+        {% endif %}
+        <form method="post" action="/campaigns/{{ campaign.id }}/send" class="stack" onsubmit="return confirm('¿Enviar {{ counts.pending }} mensajes ahora?')">
+          <label class="check"><input type="checkbox" name="consent" value="1" required> Confirmo que estas personas aceptaron recibir mensajes de mi negocio por WhatsApp.</label>
+          <button class="btn primary big">{{ 'Reanudar envío' if campaign.status == 'paused' else 'Enviar' }} a {{ counts.pending }} contactos</button>
+        </form>
+        <p class="muted small">Velocidad: hasta {{ settings.send_rate_per_second|round(1) }} mensajes/segundo. Meta cobra por cada mensaje entregado según el país y la categoría de la plantilla ({{ campaign.template.category|lower }}).</p>
+      {% else %}
+        <p class="muted">No hay contactos pendientes.</p>
+      {% endif %}
+      {% if counts.failed %}
+        <form method="post" action="/campaigns/{{ campaign.id }}/retry-failed"><button class="btn">Volver a intentar los {{ counts.failed }} fallidos</button></form>
+      {% endif %}
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+
+<section class="card">
+  <div class="row between">
+    <h3>Contactos</h3>
+    <form method="get" class="row">
+      <select name="status" onchange="this.form.submit()">
+        <option value="">Todos</option>
+        {% for s in ['pending','skipped','sent','delivered','read','failed'] %}<option value="{{ s }}" {% if s == filter_status %}selected{% endif %}>{{ status_labels[s] }}</option>{% endfor %}
+      </select>
+    </form>
+  </div>
+  <div class="scroll">
+  <table class="table small">
+    <thead><tr><th>Fila</th><th>{{ phone_column or 'Teléfono' }}</th><th>Normalizado</th><th>Estado</th><th>Detalle</th><th>Actualizado (UTC)</th></tr></thead>
+    <tbody>
+    {% for c in contacts %}
+      <tr>
+        <td>{{ c.row_num }}</td>
+        <td>{{ c.data.get(phone_column, '') if phone_column else '' }}</td>
+        <td>{{ c.phone or '' }}</td>
+        <td><span class="pill s-{{ c.status }}">{{ status_labels[c.status] }}</span></td>
+        <td class="err">{{ c.error or '' }}</td>
+        <td>{{ c.updated_at or '' }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">Sin contactos en este filtro.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <div class="row">
+    {% if page > 1 %}<a class="btn" href="?status={{ filter_status }}&page={{ page - 1 }}">← Anterior</a>{% endif %}
+    {% if contacts|length == per_page %}<a class="btn" href="?status={{ filter_status }}&page={{ page + 1 }}">Siguiente →</a>{% endif %}
+  </div>
+</section>
+
+<form method="post" action="/campaigns/{{ campaign.id }}/delete" onsubmit="return confirm('¿Borrar la campaña y sus resultados?')">
+  <button class="btn danger small">Borrar campaña</button>
+</form>
+
+<script>
+(function () {
+  const box = document.getElementById('stats');
+  if (box.dataset.sending !== '1') return;
+  const timer = setInterval(async function () {
+    try {
+      const r = await fetch(box.dataset.url, {credentials: 'same-origin'});
+      const d = await r.json();
+      for (const el of box.querySelectorAll('[data-k]')) el.textContent = d.counts[el.dataset.k];
+      const base = d.counts.valid || 1;
+      document.getElementById('bar').style.width = (100 * d.counts.processed / base).toFixed(1) + '%';
+      if (d.status !== 'sending') { clearInterval(timer); location.reload(); }
+    } catch (e) { /* reintenta en el próximo ciclo */ }
+  }, 3000);
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Configurar · {{ campaign.name }}{% endblock %}
+{% block content %}
+<p><a href="/campaigns/{{ campaign.id }}">← {{ campaign.name }}</a></p>
+<h1>2. Configurar mensaje</h1>
+
+<section class="card">
+  <h3>Primeras filas del archivo</h3>
+  <div class="scroll">
+  <table class="table small">
+    <thead><tr>{% for col in campaign.columns %}<th>{{ col }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for c in sample %}<tr>{% for col in campaign.columns %}<td>{{ c.data.get(col, '') }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table>
+  </div>
+</section>
+
+<section class="card">
+  <h3>Plantilla</h3>
+  {% if tpl_error %}<div class="flash error">No se pudieron leer las plantillas de Meta: {{ tpl_error }}</div>{% endif %}
+  <form method="get" class="row">
+    <select name="template" onchange="this.form.submit()">
+      <option value="">— Elegí una plantilla aprobada —</option>
+      {% for t in templates %}
+        {% set k = template_key(t) %}
+        <option value="{{ k }}" {% if k == selected_key %}selected{% endif %}>{{ t.name }} ({{ t.language }}) · {{ t.category|lower }}</option>
+      {% endfor %}
+    </select>
+    <noscript><button class="btn" type="submit">Ver</button></noscript>
+  </form>
+  {% if not templates and not tpl_error %}
+    <p class="muted">No hay plantillas aprobadas. Creálas en el Administrador de WhatsApp de Meta (Business Manager → WhatsApp → Plantillas de mensajes) y esperá la aprobación.</p>
+  {% endif %}
+</section>
+
+{% if selected %}
+<form method="post" class="card stack">
+  <input type="hidden" name="template_key" value="{{ template_key(selected) }}">
+  <div class="grid-2">
+    <div>
+      <h3>Texto de la plantilla</h3>
+      <div class="bubble">
+        {% for comp in selected.components %}
+          {% if comp.type|upper == 'HEADER' %}
+            {% if comp.text %}<strong>{{ comp.text }}</strong>{% else %}<div class="media">[{{ comp.format|lower }}]</div>{% endif %}
+          {% elif comp.type|upper == 'BODY' %}<p>{{ comp.text }}</p>
+          {% elif comp.type|upper == 'FOOTER' %}<p class="footer">{{ comp.text }}</p>
+          {% elif comp.type|upper == 'BUTTONS' %}{% for b in comp.buttons %}<div class="wbtn">{{ b.text }}</div>{% endfor %}
+          {% endif %}
+        {% endfor %}
+      </div>
+    </div>
+    <div class="stack">
+      <h3>¿De dónde sale cada dato?</h3>
+      <label>Columna con el teléfono
+        <select name="phone_column" required>
+          {% for col in campaign.columns %}<option value="{{ col }}" {% if col == campaign.phone_column %}selected{% endif %}>{{ col }}</option>{% endfor %}
+        </select>
+      </label>
+      {% for slot in slots %}
+        {% set m = mapping.get(slot.id, {}) %}
+        <fieldset class="slot">
+          <legend>{{ slot.label }}</legend>
+          <select name="src__{{ slot.id }}" onchange="this.nextElementSibling.style.display = this.value === '__fixed__' ? '' : 'none'">
+            <option value="__fixed__" {% if m.get('type') != 'column' %}selected{% endif %}>Texto fijo (igual para todos)</option>
+            {% for col in campaign.columns %}<option value="{{ col }}" {% if m.get('type') == 'column' and m.get('value') == col %}selected{% endif %}>Columna: {{ col }}</option>{% endfor %}
+          </select>
+          <input type="text" name="fixed__{{ slot.id }}" value="{{ m.get('value', '') if m.get('type') == 'fixed' else '' }}" placeholder="{% if slot.kind == 'header_media' %}https://…{% else %}Texto{% endif %}" {% if m.get('type') == 'column' %}style="display:none"{% endif %}>
+        </fieldset>
+      {% else %}
+        <p class="muted">Esta plantilla no tiene variables: todos reciben el mismo texto.</p>
+      {% endfor %}
+    </div>
+  </div>
+  <button class="btn primary" type="submit">Validar contactos y ver vista previa →</button>
+</form>
+{% endif %}
+{% endblock %}
