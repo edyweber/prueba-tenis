@@ -13,6 +13,7 @@ function vista(state) {
     moneda: m.moneda === 'ARS' ? 'ARS' : 'USD', monto: Number(m.monto) || 0, persona: String(m.persona || ''),
     nota: String(m.nota || ''), origen: String(m.origen || ''),
     estudio: CON_ESTUDIO.includes(m.tipo) && m.estudio && (state.estudios || {})[m.estudio] ? m.estudio : '',
+    revertido: Number(m.revertido) || 0,
     liquidado: !!m.liquidado || (corte > 0 && (Number(m.creado) || 0) <= corte)
   }));
   const personas = [];
@@ -98,7 +99,7 @@ const acciones = {
   },
   deleteEstudio: (state, id) => {
     if (!state.estudios[id]) throw new Error('Ese estudio ya no existe.');
-    const n = Object.values(state.movimientos).filter(m => m.estudio === id).length;
+    const n = Object.values(state.movimientos).filter(m => m.estudio === id && !m.revertido).length;
     if (n) throw new Error('Ese estudio tiene ' + n + (n === 1 ? ' movimiento asignado' : ' movimientos asignados') + '. Sacáselos antes de borrarlo.');
     delete state.estudios[id];
     return true;
@@ -108,6 +109,20 @@ const acciones = {
     if (!m) throw new Error('Ese movimiento ya no existe.');
     if (!CON_ESTUDIO.includes(m.tipo)) throw new Error('Solo los gastos e ingresos se asignan a un estudio.');
     m.estudio = validarEstudio(state, estudioId);
+    return true;
+  },
+  // Revertir: el movimiento queda guardado (con fecha de reversión) pero deja de contar en todas las cuentas.
+  revertirMovimiento: (state, id) => {
+    const m = state.movimientos[id];
+    if (!m) throw new Error('Ese movimiento ya no existe.');
+    if (m.revertido) throw new Error('Ese movimiento ya estaba revertido.');
+    m.revertido = Date.now();
+    return true;
+  },
+  restaurarMovimiento: (state, id) => {
+    const m = state.movimientos[id];
+    if (!m) throw new Error('Ese movimiento ya no existe.');
+    delete m.revertido;
     return true;
   },
   liquidarTodo: state => { state.config = { ...state.config, liquidadoHasta: Date.now() }; return true; }

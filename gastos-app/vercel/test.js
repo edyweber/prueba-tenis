@@ -64,6 +64,18 @@ test('registra repartos de ganancia', async () => {
   await assert.rejects(ejecutar({ pass: P, fn: 'addMovimiento', args: [{ fecha: '2026-11-15', tipo: 'Reparto', de: 'Caja común', monto: 5 }] }), /qué socio/);
 });
 
+test('revierte y restaura movimientos', async () => {
+  fs.rmSync(process.env.LOCAL_DATA_FILE, { force: true });
+  let d = await ejecutar({ pass: P, fn: 'addMovimiento', args: [{ fecha: '2026-12-22', tipo: 'Devolución', de: 'Caja común', persona: 'GCM', moneda: 'USD', monto: 1779.87 }] });
+  const dev = d.movimientos.find(m => m.tipo === 'Devolución');
+  assert.strictEqual(dev.revertido, 0);
+  d = await ejecutar({ pass: P, fn: 'revertirMovimiento', args: [dev.id] });
+  assert.ok(d.movimientos.find(m => m.id === dev.id).revertido > 0);
+  await assert.rejects(ejecutar({ pass: P, fn: 'revertirMovimiento', args: [dev.id] }), /ya estaba/);
+  d = await ejecutar({ pass: P, fn: 'restaurarMovimiento', args: [dev.id] });
+  assert.strictEqual(d.movimientos.find(m => m.id === dev.id).revertido, 0);
+});
+
 test('estudios: alta, asignar gastos y borrar', async () => {
   fs.rmSync(process.env.LOCAL_DATA_FILE, { force: true });
   let d = await ejecutar({ pass: P, fn: 'addEstudio', args: [{ nombre: 'Estudio Acme', fecha: '2026-12-01' }] });

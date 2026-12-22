@@ -36,6 +36,10 @@ consulta en la app; la planilla ya no se usa.
   `monto`, `persona`, `nota`, `estudio` (id del estudio, gastos e ingresos; vacío = sin estudio), `liquidado`, `origen`, `creado` (ms).
 - `estudios.<id>`: `nombre` (único), `fecha`, `nota`, `creado` (ms). La pestaña **Estudios** muestra gastos, ingresos y resultado de cada
   uno en USD. Un gasto o ingreso se asigna al cargarlo o desde Movimientos; un estudio con movimientos no se puede borrar.
+- `revertido` (ms, en un movimiento): se revirtió desde Movimientos (botón ↩). Queda guardado pero no cuenta en ningún
+  cálculo; se puede restaurar o borrar para siempre. En el backup va en la hoja **Revertidos**.
+- Los botones “Registrar devolución…” / “Registrar reparto…” de los pendientes no guardan nada: abren el formulario con
+  el monto total para corregirlo antes de guardar.
 - `config`: `dolar`, `socios`, `personas`, `liquidadoHasta` (ms: lo creado antes queda liquidado).
 
 ### Backup

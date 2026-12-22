@@ -73,6 +73,12 @@
   .link { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--accent); cursor: pointer; text-align: left; }
   .link.muted { font-weight: 400; color: var(--muted); text-decoration: underline; }
   select.selEstudio { width: auto; max-width: 100%; margin-top: 4px; padding: 2px 6px; font-size: 12px; }
+  .btn.rev { background: none; color: var(--muted); padding: 2px 8px; font-size: 16px; opacity: .55; }
+  tr:hover .btn.rev, .btn.rev:focus { opacity: 1; color: var(--accent); }
+  .acciones { white-space: nowrap; }
+  tr.revertido td { color: var(--muted) !important; }
+  tr.revertido .desc, tr.revertido td.n:not(.acciones) { text-decoration: line-through; }
+  .pill-rev { color: var(--warn); border-color: var(--warn); text-decoration: none; }
   .btn.armed { background: var(--gasto); color: var(--accent-ink); }
 </style>
 </head>
@@ -223,7 +229,7 @@
         <select id="fPersona"></select>
         <select id="fMes"></select>
         <select id="fEstudio"></select>
-        <select id="fEstado"><option value="">Todos</option><option value="pend">Pendientes</option><option value="liq">Liquidados</option></select>
+        <select id="fEstado"><option value="">Todos</option><option value="pend">Pendientes</option><option value="liq">Liquidados</option><option value="rev">Revertidos</option></select>
       </div>
       <p class="muted" id="movTotal"></p>
       <div class="scroll"><table id="tblMov"></table></div>
@@ -299,8 +305,15 @@
   function startDb() {
     setInterval(function () {
       if (!state || document.visibilityState !== 'visible' || document.querySelector('form :focus')) return;
-      call('getData').then(function (d) { state = d; render(); }).catch(function () {});
+      call('getData').then(function (d) { setState(d); render(); }).catch(function () {});
     }, 30000);
+  }
+
+  /** Los movimientos revertidos se guardan pero no cuentan: state.movimientos = vigentes, state.todos = todos. */
+  function setState(d) {
+    state = d;
+    state.todos = d.movimientos;
+    state.movimientos = d.movimientos.filter(function (m) { return !m.revertido; });
   }
 
   // ------------------------------------------------ utilidades
@@ -318,7 +331,7 @@
   function fechaTxt(f) { if (!f) return '—'; var p = f.split('-'); return p[2] + '/' + p[1] + '/' + p[0]; }
   function toast(msg) { var t = $('#toast'); t.textContent = msg; t.classList.add('show');
     clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove('show'); }, 3500); }
-  function today() { var d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
+  function today(d) { d = d ? new Date(d) : new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
   function sinAsignar(p) { return p || CAJA; }
   function sum(arr, f) { return arr.reduce(function (a, x) { return a + f(x); }, 0); }
 
@@ -430,7 +443,7 @@
     $('#transferencias').innerHTML = aDevolver.length ? '<table>' + aDevolver.map(function (f) {
       return '<tr><td>' + CAJA + ' → ' + esc(f.nombre) + '</td><td class="n"><b>' + usd(f.pendiente) + '</b></td>' +
         '<td class="n w"><button class="btn ghost" style="padding:3px 10px" data-reg-de="' + CAJA + '" data-reg-a="' + esc(f.nombre) +
-        '" data-reg-monto="' + (Math.round(f.pendiente * 100) / 100) + '">Registrar devolución</button></td></tr>';
+        '" data-reg-monto="' + (Math.round(f.pendiente * 100) / 100) + '">Registrar devolución…</button></td></tr>';
     }).join('') + '</table>' : '<p class="muted">No hay gastos pendientes de devolver.</p>';
     if (s.cajaGastos) {
       $('#transferencias').innerHTML += '<p class="muted">Hay ' + usd(s.cajaGastos) + ' en gastos sin persona asignada: se toman como pagados por la ' + CAJA + ' y no se devuelven.</p>';
@@ -451,7 +464,7 @@
     $('#repartosPendientes').innerHTML = aCobrar.length ? '<table>' + aCobrar.map(function (f) {
       return '<tr><td>' + CAJA + ' → ' + esc(f.nombre) + '</td><td class="n"><b>' + usd(f.falta) + '</b></td>' +
         '<td class="n w"><button class="btn ghost" style="padding:3px 10px" data-rep-a="' + esc(f.nombre) +
-        '" data-rep-monto="' + (Math.round(f.falta * 100) / 100) + '">Registrar reparto</button></td></tr>';
+        '" data-rep-monto="' + (Math.round(f.falta * 100) / 100) + '">Registrar reparto…</button></td></tr>';
     }).join('') + '</table>' : '<p class="muted">No hay ganancia pendiente de repartir.</p>';
     if (r.caja < sum(aCobrar, function (f) { return f.falta; }) - 0.005 && aCobrar.length) {
       $('#repartosPendientes').innerHTML += '<p class="muted">Ojo: en la ' + CAJA + ' hay menos plata (' + usd(r.caja) + ') que lo que falta repartir. Puede faltar cobrar ingresos o haber gastos pendientes de devolver.</p>';
@@ -542,7 +555,8 @@
   function renderMovimientos() {
     var q = $('#fBuscar').value.trim().toLowerCase(), tipo = $('#fTipo').value, per = $('#fPersona').value,
         mes = $('#fMes').value, est = $('#fEstado').value, estu = $('#fEstudio').value;
-    var list = state.movimientos.filter(function (m) {
+    var list = state.todos.filter(function (m) {
+      if (est === 'rev') return !!m.revertido && (!tipo || m.tipo === tipo);
       if (tipo && m.tipo !== tipo) return false;
       if (per && sinAsignar(m.persona) !== per && m.de !== per) return false;
       if (mes && mesKey(m.fecha) !== mes) return false;
@@ -552,19 +566,26 @@
       if (q && (m.descripcion + ' ' + m.nota + ' ' + m.persona).toLowerCase().indexOf(q) < 0) return false;
       return true;
     }).sort(function (a, b) { return (b.fecha || '').localeCompare(a.fecha || ''); });
-    var g = sum(list.filter(isGasto), enUSD), i = sum(list.filter(isIngreso), enUSD);
-    $('#movTotal').textContent = list.length + ' movimientos · gastos ' + usd(g) + ' · ingresos ' + usd(i);
-    $('#tblMov').innerHTML = '<tr><th>Fecha</th><th>Descripción</th><th>Persona</th><th class="n">Monto</th><th class="n hide-sm">En USD</th><th></th></tr>' +
+    var vig = list.filter(function (m) { return !m.revertido; }), nrev = list.length - vig.length;
+    var g = sum(vig.filter(isGasto), enUSD), i = sum(vig.filter(isIngreso), enUSD);
+    $('#movTotal').textContent = vig.length + ' movimientos · gastos ' + usd(g) + ' · ingresos ' + usd(i) +
+      (nrev ? ' · ' + nrev + (nrev === 1 ? ' revertido (no cuenta)' : ' revertidos (no cuentan)') : '');
+    $('#tblMov').innerHTML = '<tr><th class="hide-sm">Fecha</th><th>Descripción</th><th class="hide-sm">Persona</th><th class="n">Monto</th><th class="n hide-sm">En USD</th><th></th></tr>' +
       list.map(function (m) {
         var cls = m.tipo === 'Gasto' ? 'gasto' : m.tipo === 'Ingreso' ? 'ingreso' : m.tipo === 'Reparto' ? 'resultado' : 'devolucion', sign = m.tipo === 'Gasto' ? '−' : m.tipo === 'Ingreso' ? '+' : '↪';
-        return '<tr><td>' + fechaTxt(m.fecha) + '</td><td>' + esc(m.descripcion) +
-          (m.liquidado ? ' <span class="pill">liquidado</span>' : '') +
-          (m.nota ? '<div class="muted">' + esc(m.nota) + '</div>' : '') + selEstudio(m) + '</td><td>' + (isDevolucion(m) || isReparto(m) ? esc(m.de) + ' → ' + esc(m.persona) : esc(sinAsignar(m.persona))) +
+        return '<tr class="' + (m.revertido ? 'revertido' : '') + '"><td class="hide-sm">' + fechaTxt(m.fecha) + '</td><td><span class="desc">' + esc(m.descripcion) + '</span>' +
+          (m.revertido ? ' <span class="pill pill-rev">revertido el ' + fechaTxt(today(new Date(m.revertido))) + '</span>' : '') +
+          (m.liquidado && !m.revertido ? ' <span class="pill">liquidado</span>' : '') +
+          (m.nota ? '<div class="muted">' + esc(m.nota) + '</div>' : '') + '<div class="muted show-sm">' + fechaTxt(m.fecha) + ' · ' + quien(m) + '</div>' + (m.revertido ? '' : selEstudio(m)) + '</td><td class="hide-sm">' + quien(m) +
           '</td><td class="n ' + cls + '">' + sign + ' ' + orig(m) + '</td><td class="n hide-sm muted">' + usd(enUSD(m)) +
-          '</td><td class="n"><button class="btn danger w" title="Borrar" data-del="' + esc(m.id) + '">✕</button></td></tr>';
+          '</td><td class="n acciones">' + (m.revertido
+            ? '<button class="btn ghost w" style="padding:2px 8px" title="Vuelve a contar en las cuentas" data-restaurar="' + esc(m.id) + '">Restaurar</button>' +
+              '<button class="btn danger w" title="Borrar para siempre" data-del="' + esc(m.id) + '">✕</button>'
+            : '<button class="btn rev w" title="Revertir: deja de contar en las cuentas (se puede restaurar)" aria-label="Revertir" data-rev="' + esc(m.id) + '">↩</button>') + '</td></tr>';
       }).join('');
   }
 
+  function quien(m) { return isDevolucion(m) || isReparto(m) ? esc(m.de) + ' → ' + esc(m.persona) : esc(sinAsignar(m.persona)); }
   function conEstudio(m) { return isGasto(m) || isIngreso(m); }
   /** En cada gasto o ingreso: a qué estudio está asignado (se puede cambiar ahí mismo). */
   function selEstudio(m) {
@@ -624,7 +645,7 @@
 
   function busy(btn, p) {
     if (btn) btn.disabled = true;
-    return p.then(function (data) { state = data; render(); return data; })
+    return p.then(function (data) { setState(data); render(); return data; })
       .catch(function (err) {
         var msg = String(err && err.message || err);
         if (/Contraseña/.test(msg)) { savePass(''); showLogin(pass ? msg : ''); } else toast('Error: ' + msg);
@@ -653,6 +674,15 @@
       .then(function () { f.blur && document.activeElement.blur(); renderConfig(); toast('Configuración guardada ✓'); }).catch(function () {});
   });
 
+  function abrirForm(sel, de, a, monto) {
+    var f = $(sel);
+    f.de.value = de; f.persona.value = a; f.monto.value = monto; f.moneda.value = 'USD'; f.fecha.value = today();
+    showTab('cargar');
+    f.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    f.monto.focus(); f.monto.select();
+    toast('Revisá el monto (el total pendiente es ' + usd(Number(monto)) + ') y guardá');
+  }
+
   /** Primer toque arma el botón ("¿Seguro?"), el segundo confirma. */
   function confirmado(btn, texto) {
     if (btn.classList.contains('armed')) { btn.classList.remove('armed'); btn.textContent = btn.dataset.txt; return true; }
@@ -663,21 +693,24 @@
   document.addEventListener('click', function (e) {
     var t = e.target;
     if (t.dataset.del) {
-      var m = state.movimientos.filter(function (x) { return x.id === t.dataset.del; })[0];
-      if (m && confirmado(t, '¿Borrar?')) {
+      var m = state.todos.filter(function (x) { return x.id === t.dataset.del; })[0];
+      if (m && confirmado(t, '¿Borrar para siempre?')) {
         busy(t, call('deleteMovimiento', m.id)).then(function () { toast('Borrado: ' + m.descripcion); }).catch(function () {});
       }
     }
-    if (t.dataset.regDe && confirmado(t, 'Tocá de nuevo: ' + t.dataset.regDe + ' → ' + t.dataset.regA + ' ' + usd(Number(t.dataset.regMonto)))) {
-      busy(t, call('addMovimiento', { tipo: 'Devolución', fecha: today(), de: t.dataset.regDe, persona: t.dataset.regA,
-        moneda: 'USD', monto: Number(t.dataset.regMonto), nota: 'Registrada desde “Para quedar a mano”' }))
-        .then(function () { toast('Devolución registrada ✓'); }).catch(function () {});
+    if (t.dataset.rev) {
+      var mr = state.todos.filter(function (x) { return x.id === t.dataset.rev; })[0];
+      if (mr && confirmado(t, '¿Revertir?')) {
+        busy(t, call('revertirMovimiento', mr.id)).then(function () { toast('Revertido: ' + mr.descripcion + ' (ya no cuenta)'); }).catch(function () {});
+      }
     }
-    if (t.dataset.repA && confirmado(t, 'Tocá de nuevo: ' + CAJA + ' → ' + t.dataset.repA + ' ' + usd(Number(t.dataset.repMonto)))) {
-      busy(t, call('addMovimiento', { tipo: 'Reparto', fecha: today(), de: CAJA, persona: t.dataset.repA,
-        moneda: 'USD', monto: Number(t.dataset.repMonto), nota: 'Registrado desde “Repartos pendientes”' }))
-        .then(function () { toast('Reparto registrado ✓'); }).catch(function () {});
+    if (t.dataset.restaurar) {
+      var ms = state.todos.filter(function (x) { return x.id === t.dataset.restaurar; })[0];
+      if (ms) busy(t, call('restaurarMovimiento', ms.id)).then(function () { toast('Restaurado: ' + ms.descripcion); }).catch(function () {});
     }
+    // Los botones de "pendientes" no guardan nada: abren el formulario con los datos para revisar el monto.
+    if (t.dataset.regDe) abrirForm('#formDevolucion', t.dataset.regDe, t.dataset.regA, t.dataset.regMonto);
+    if (t.dataset.repA) abrirForm('#formReparto', CAJA, t.dataset.repA, t.dataset.repMonto);
     if (t.dataset.verEstudio) {
       $('#fEstudio').value = t.dataset.verEstudio; $('#fTipo').value = '';
       renderMovimientos(); showTab('movimientos');
@@ -723,7 +756,7 @@
     savePass(e.target.pass.value);
     var btn = e.target.querySelector('button');
     btn.disabled = true;
-    call('getData').then(function (data) { state = data; render(); e.target.reset(); })
+    call('getData').then(function (data) { setState(data); render(); e.target.reset(); })
       .catch(function (err) { var msg = String(err && err.message || err); if (/Contraseña/.test(msg)) savePass(''); $('#loginError').textContent = msg; })
       .finally(function () { btn.disabled = false; });
   });

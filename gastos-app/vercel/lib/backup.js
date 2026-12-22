@@ -26,7 +26,19 @@ export async function generarBackup({ state, vista }) {
   const wm = wb.addWorksheet('Movimientos', { views: [{ state: 'frozen', ySplit: 1 }] });
   const we = wb.addWorksheet('Estudios', { views: [{ state: 'frozen', ySplit: 1 }] });
   const wc = wb.addWorksheet('Configuración');
+  // Los revertidos no cuentan: van aparte, en la hoja "Revertidos".
+  const revertidos = vista.movimientos.filter(m => m.revertido);
+  const wr = wb.addWorksheet('Revertidos');
   const wl = wb.addWorksheet('Léeme');
+  wr.columns = [{ header: 'Fecha', width: 12 }, { header: 'Tipo', width: 12 }, { header: 'Descripción', width: 42 },
+    { header: 'De', width: 14 }, { header: 'Persona', width: 14 }, { header: 'Moneda', width: 9 }, { header: 'Monto', width: 14 },
+    { header: 'Nota', width: 40 }, { header: 'Revertido el', width: 14 }, { header: 'ID', width: 16 }];
+  header(wr, 1);
+  revertidos.forEach(m => {
+    const row = wr.addRow([m.fecha ? new Date(m.fecha + 'T00:00:00Z') : '', m.tipo, m.descripcion, m.de || '', m.persona || CAJA,
+      m.moneda, m.monto, m.nota, new Date(m.revertido), m.id]);
+    row.getCell(1).numFmt = 'dd/mm/yyyy'; row.getCell(9).numFmt = 'dd/mm/yyyy hh:mm';
+  });
 
   // ---------------- Configuración
   wc.columns = [{ width: 26 }, { width: 40 }];
@@ -47,7 +59,7 @@ export async function generarBackup({ state, vista }) {
     { header: 'Estudio', width: 24 }
   ];
   header(wm, 1);
-  const movs = vista.movimientos.slice().sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''));
+  const movs = vista.movimientos.filter(m => !m.revertido).sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''));
   movs.forEach((m, i) => {
     const r = i + 2;
     const raw = state.movimientos[m.id] || {};
@@ -161,6 +173,7 @@ export async function generarBackup({ state, vista }) {
     '• Resumen: totales, gastos a devolver, reparto de ganancia y caja común, con fórmulas sobre la hoja Movimientos.',
     '• Movimientos: un renglón por movimiento. Monto USD = Monto, o Monto / Dólar si la moneda es ARS.',
     '• Estudios: cada estudio con sus gastos, ingresos y resultado en dólares (fórmulas sobre la columna Estudio de Movimientos).',
+    '• Revertidos: movimientos anulados por error. Quedan como registro pero NO cuentan en ningún cálculo.',
     '• Configuración: cotización del dólar y socios.',
     '',
     'Tipos de movimiento:',
