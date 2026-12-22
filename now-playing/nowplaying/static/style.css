@@ -171,6 +171,7 @@ body.idle #bg, body.idle #bg2 { opacity: 0; }
 /* Pinturas: se ven enteras, sobre una copia difuminada y oscura. */
 #photos img.blur { display: none; }
 body.fit-contain #photos img:not(.blur) { object-fit: contain; }
+body.fit-contain #photos img.fill:not(.blur) { object-fit: cover; }
 body.fit-contain #photos img.blur {
   display: block; object-fit: cover; filter: blur(4vmin) brightness(0.45);
   transform: scale(1.15);

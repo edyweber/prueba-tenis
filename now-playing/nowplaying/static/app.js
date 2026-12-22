@@ -34,7 +34,7 @@ function preload(url) {
   return new Promise((resolve) => {
     if (!url) return resolve(false);
     const img = new Image();
-    img.onload = () => resolve(true);
+    img.onload = () => resolve(img);
     img.onerror = () => resolve(false);
     img.src = url;
   });
@@ -212,7 +212,14 @@ async function nextPhoto() {
   if (!photos.length) return;
   photoIdx = (photoIdx + 1) % photos.length;
   const url = photos[photoIdx];
-  if (!(await preload(url))) return;
+  const img = await preload(url);
+  if (!img) return;
+  // Pinturas: si la forma se parece a la de la pantalla, llenarla (recorta
+  // un poco) en vez de dejar franjas arriba y abajo; si es muy distinta
+  // (p.ej. un retrato vertical), se ve entera sobre el fondo difuminado.
+  const r = img.naturalWidth / img.naturalHeight;
+  const sr = window.innerWidth / window.innerHeight;
+  photoBack[0].classList.toggle("fill", Math.max(r / sr, sr / r) < 1.35);
   for (const el of photoBack) { el.src = url; el.classList.add("on"); }
   for (const el of photoFront) el.classList.remove("on");
   [photoFront, photoBack] = [photoBack, photoFront];
