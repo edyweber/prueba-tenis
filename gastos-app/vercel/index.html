@@ -79,6 +79,7 @@
   tr.revertido td { color: var(--muted) !important; }
   tr.revertido .desc, tr.revertido td.n:not(.acciones) { text-decoration: line-through; }
   .pill-rev { color: var(--warn); border-color: var(--warn); text-decoration: none; }
+  .demas { color: var(--warn); }
   .btn.armed { background: var(--gasto); color: var(--accent-ink); }
 </style>
 </head>
@@ -431,7 +432,7 @@
 
     // --- Gastos a devolver: lo que puso cada socio menos lo que ya le devolvieron
     var rows = s.filas.map(function (f) {
-      var cls = f.pendiente > 0.005 ? 'gasto' : 'ingreso';
+      var cls = f.pendiente > 0.005 ? 'gasto' : f.pendiente < -0.005 ? 'demas' : 'ingreso';
       return '<tr><td>' + esc(f.nombre) + '</td><td class="n">' + usd(f.pagado) + '</td><td class="n devolucion">' + usd(f.devuelto) +
         '</td><td class="n ' + cls + '"><b>' + usd(f.pendiente) + '</b>' +
         (f.pendiente < -0.005 ? '<div class="muted" style="font-weight:400">se le devolvió de más</div>' : '') + '</td></tr>';
@@ -439,11 +440,14 @@
     $('#tblSaldos').innerHTML = '<tr><th>Socio</th><th class="n">Pagó</th><th class="n">Le devolvieron</th><th class="n">Falta devolver</th></tr>' + rows.join('') +
       '<tr><td><b>Total</b></td><td class="n"><b>' + usd(sum(s.filas, function (f) { return f.pagado; })) + '</b></td><td class="n devolucion"><b>' +
       usd(sum(s.filas, function (f) { return f.devuelto; })) + '</b></td><td></td></tr>';
-    var aDevolver = s.filas.filter(function (f) { return f.pendiente > 0.005; });
+    // Positivo: la caja le debe al socio. Negativo: se le devolvió de más y el socio tiene que reintegrar la diferencia a la caja.
+    var aDevolver = s.filas.filter(function (f) { return Math.abs(f.pendiente) > 0.005; });
     $('#transferencias').innerHTML = aDevolver.length ? '<table>' + aDevolver.map(function (f) {
-      return '<tr><td>' + CAJA + ' → ' + esc(f.nombre) + '</td><td class="n"><b>' + usd(f.pendiente) + '</b></td>' +
-        '<td class="n w"><button class="btn ghost" style="padding:3px 10px" data-reg-de="' + CAJA + '" data-reg-a="' + esc(f.nombre) +
-        '" data-reg-monto="' + (Math.round(f.pendiente * 100) / 100) + '">Registrar devolución…</button></td></tr>';
+      var demas = f.pendiente < 0, de = demas ? f.nombre : CAJA, a = demas ? CAJA : f.nombre, monto = Math.round(Math.abs(f.pendiente) * 100) / 100;
+      return '<tr><td>' + esc(de) + ' → ' + esc(a) + (demas ? '<div class="muted">se le devolvió de más: tiene que reintegrar la diferencia</div>' : '') +
+        '</td><td class="n ' + (demas ? 'demas' : '') + '"><b>' + (demas ? '−' : '') + usd(monto) + '</b></td>' +
+        '<td class="n w"><button class="btn ghost" style="padding:3px 10px" data-reg-de="' + esc(de) + '" data-reg-a="' + esc(a) +
+        '" data-reg-monto="' + monto + '">' + (demas ? 'Registrar reintegro…' : 'Registrar devolución…') + '</button></td></tr>';
     }).join('') + '</table>' : '<p class="muted">No hay gastos pendientes de devolver.</p>';
     if (s.cajaGastos) {
       $('#transferencias').innerHTML += '<p class="muted">Hay ' + usd(s.cajaGastos) + ' en gastos sin persona asignada: se toman como pagados por la ' + CAJA + ' y no se devuelven.</p>';
