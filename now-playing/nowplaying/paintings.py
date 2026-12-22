@@ -35,7 +35,10 @@ AIC = "https://api.artic.edu/api/v1/artworks/search"
 
 
 def _get(url: str, timeout: float = 30.0) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    headers = {"User-Agent": UA, "Accept": "application/json, image/*"}
+    if "artic.edu" in url:
+        headers["AIC-User-Agent"] = UA  # el museo de Chicago lo pide así
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
@@ -159,8 +162,11 @@ def download(dest: str | Path, count: int = 80, echo=print) -> int:
     have = {v.get("id") for v in captions.values()}
 
     echo("Buscando obras en el Met y en el Art Institute of Chicago...")
-    half = count // 2 + 1
-    cands = aic_candidates(half) + met_candidates(count - half + 20)
+    aic = aic_candidates(count // 2 + 1)
+    if not aic:
+        echo("  (Chicago no respondió; bajo todas del Met)")
+    echo("  Revisando las obras del Met (tarda uno o dos minutos)...")
+    cands = aic + met_candidates(count - len(aic) + 20)
     random.shuffle(cands)
     added = 0
     for c in cands:
