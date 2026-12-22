@@ -146,6 +146,7 @@ class DisplayConfig:
     # (para pinturas), con un fondo difuminado de la misma imagen.
     # "auto": contain si la carpeta tiene captions.json (pinturas).
     photo_fit: str = "auto"
+    show_caption: bool = False  # título y autor de la pintura arriba a la derecha
 
 
 @dataclass

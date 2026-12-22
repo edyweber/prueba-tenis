@@ -125,7 +125,7 @@ def build_app(engine: Engine, hub: Hub, history: History, display: DisplayConfig
             fit = "contain" if captions else "cover"
         return web.json_response({
             "images": [f"/idle-image/{i}?v={stamp}" for i in range(len(imgs))],
-            "captions": [captions.get(f.name, "") for f in imgs] if captions else [],
+            "captions": [captions.get(f.name, "") for f in imgs] if captions and display.show_caption else [],
             "fit": fit,
             "slide_seconds": display.slide_seconds,
             "show_recent": display.show_recent,
