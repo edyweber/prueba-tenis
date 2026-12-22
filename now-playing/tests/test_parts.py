@@ -213,3 +213,30 @@ def test_music_detector_real_model_if_installed():
     noise = (0.05 * rng.standard_normal(4 * 16000)).astype(np.float32)
     score, top = d._analyze(noise, 16000)
     assert score < 0.3, (score, top)
+
+
+# --- Pinturas de fondo
+
+
+def test_painting_caption_drops_long_subtitle():
+    from nowplaying.paintings import caption_text
+
+    c = {"title": "Merahi metua no Tehamana (Tehamana Has Many Parents or The Ancestors of Tehamana)",
+         "artist": "Paul Gauguin", "date": "1893"}
+    assert caption_text(c) == "Merahi metua no Tehamana · Paul Gauguin, 1893"
+    assert caption_text({"title": "The Bedroom", "artist": "Vincent van Gogh", "date": "1889"}) == "The Bedroom · Vincent van Gogh, 1889"
+
+
+def test_display_captions_and_fit(tmp_path):
+    import json as _json
+
+    from nowplaying.config import DisplayConfig
+    from nowplaying.server import _captions, idle_images
+
+    (tmp_path / "a.jpg").write_bytes(b"x")
+    (tmp_path / "b.jpg").write_bytes(b"x")
+    (tmp_path / "captions.json").write_text(_json.dumps({"a.jpg": {"title": "T", "artist": "A", "date": "1900"}}))
+    imgs = idle_images(DisplayConfig(idle_image=str(tmp_path)))
+    assert [f.name for f in imgs] == ["a.jpg", "b.jpg"]
+    caps = _captions(imgs)
+    assert caps == {"a.jpg": "T · A, 1900"}

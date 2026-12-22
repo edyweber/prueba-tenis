@@ -181,6 +181,17 @@ def music(args) -> None:
         cap.stop()
 
 
+def pinturas(args) -> None:
+    from .paintings import download
+
+    download(args.carpeta, args.cantidad)
+    print()
+    print("Para usarlas, en config.toml (seccion [display]):")
+    print(f'  idle_image = "{Path(args.carpeta).expanduser()}"')
+    print("  slide_seconds = 300")
+    print("y despues: systemctl --user restart now-playing")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="nowplaying")
     p.add_argument("-c", "--config", help="archivo TOML de configuración")
@@ -194,6 +205,9 @@ def main() -> None:
     sub.add_parser("levels", help="medidor de nivel para calibrar")
     m = sub.add_parser("music", help="probar el detector local de música")
     m.add_argument("--file", help="analizar un WAV en vez del micrófono")
+    pt = sub.add_parser("pinturas", help="bajar pinturas famosas para el fondo en reposo")
+    pt.add_argument("--carpeta", default="~/Pictures/pinturas")
+    pt.add_argument("--cantidad", type=int, default=80)
     args = p.parse_args()
 
     logging.basicConfig(
@@ -207,6 +221,8 @@ def main() -> None:
         levels(args)
     elif args.cmd == "music":
         music(args)
+    elif args.cmd == "pinturas":
+        pinturas(args)
     else:
         for attr, default in (("file", None), ("loop", False), ("demo", False)):
             if not hasattr(args, attr):

@@ -117,6 +117,8 @@ sin `--demo` se prueba el reconocimiento de punta a punta. Tests:
 | `engine.max_skew` | rechaza coincidencias dudosas; 0.02 tolera un tocadiscos levemente fuera de velocidad |
 | `engine.idle_after` | segundos de silencio hasta sacar el tema y mostrar el reloj (por defecto 8) |
 | `display.idle_image` | imagen o carpeta de fotos de fondo cuando no suena nada (rotan cada `display.slide_seconds`) |
+| `python -m nowplaying pinturas` | baja pinturas famosas de dominio público (The Met y Art Institute of Chicago) a `~/Pictures/pinturas`, con `captions.json` (título · autor, año). Usarla con `display.idle_image = "/home/USUARIO/Pictures/pinturas"` y `display.slide_seconds = 300` |
+| `display.photo_fit` | `"auto"` (por defecto): con `captions.json` las imágenes se ven enteras sobre un fondo difuminado; si no, llenan la pantalla. También `"cover"` o `"contain"` |
 | `display.show_recent` | mostrar o no "Sonó recién" debajo del reloj |
 
 ## Cómo está armado

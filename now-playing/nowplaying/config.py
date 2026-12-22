@@ -142,6 +142,10 @@ class DisplayConfig:
     idle_image: str = ""
     slide_seconds: float = 30.0  # con una carpeta: cada cuánto cambia la foto
     show_recent: bool = True  # mostrar "Sonó recién" debajo del reloj
+    # "cover": la foto llena la pantalla (se recorta). "contain": se ve entera
+    # (para pinturas), con un fondo difuminado de la misma imagen.
+    # "auto": contain si la carpeta tiene captions.json (pinturas).
+    photo_fit: str = "auto"
 
 
 @dataclass

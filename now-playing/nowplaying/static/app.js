@@ -201,20 +201,22 @@ function connect() {
 
 // ---------- Fotos de reposo ----------
 let photos = [];
+let captions = [];
 let photoIdx = -1;
 let photoTimer = null;
-let photoFront = $("ph1");
-let photoBack = $("ph2");
+// Cada foto va con su copia difuminada de fondo (para "contain").
+let photoFront = [$("ph1"), $("phb1")];
+let photoBack = [$("ph2"), $("phb2")];
 
 async function nextPhoto() {
   if (!photos.length) return;
   photoIdx = (photoIdx + 1) % photos.length;
   const url = photos[photoIdx];
   if (!(await preload(url))) return;
-  photoBack.src = url;
-  photoBack.classList.add("on");
-  photoFront.classList.remove("on");
+  for (const el of photoBack) { el.src = url; el.classList.add("on"); }
+  for (const el of photoFront) el.classList.remove("on");
   [photoFront, photoBack] = [photoBack, photoFront];
+  $("caption").textContent = captions[photoIdx] || "";
 }
 
 async function loadDisplay() {
@@ -223,7 +225,9 @@ async function loadDisplay() {
     body.classList.toggle("no-recent", !d.show_recent);
     const changed = JSON.stringify(d.images) !== JSON.stringify(photos);
     photos = d.images;
+    captions = d.captions || [];
     body.classList.toggle("has-photos", photos.length > 0);
+    body.classList.toggle("fit-contain", d.fit === "contain");
     if (changed) {
       photoIdx = -1;
       clearInterval(photoTimer);

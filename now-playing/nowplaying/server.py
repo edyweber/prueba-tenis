@@ -55,6 +55,20 @@ def idle_images(display: DisplayConfig) -> list[Path]:
     return []
 
 
+def _captions(imgs: list[Path]) -> dict[str, str]:
+    """Epígrafes (título · autor, año) de captions.json, si la carpeta lo tiene."""
+    if not imgs:
+        return {}
+    f = imgs[0].parent / "captions.json"
+    try:
+        data = json.loads(f.read_text())
+    except (OSError, ValueError):
+        return {}
+    from .paintings import caption_text
+
+    return {k: caption_text(v) for k, v in data.items() if isinstance(v, dict)}
+
+
 @web.middleware
 async def no_stale_cache(request, handler):
     """La pantalla siempre pregunta si hay una versión nueva de la página, el
@@ -105,8 +119,14 @@ def build_app(engine: Engine, hub: Hub, history: History, display: DisplayConfig
         # sin reiniciar. La pantalla pide solo por índice (no por ruta).
         imgs = idle_images(display)
         stamp = int(max((f.stat().st_mtime for f in imgs), default=0))
+        captions = _captions(imgs)
+        fit = display.photo_fit
+        if fit not in ("cover", "contain"):
+            fit = "contain" if captions else "cover"
         return web.json_response({
             "images": [f"/idle-image/{i}?v={stamp}" for i in range(len(imgs))],
+            "captions": [captions.get(f.name, "") for f in imgs] if captions else [],
+            "fit": fit,
             "slide_seconds": display.slide_seconds,
             "show_recent": display.show_recent,
         })

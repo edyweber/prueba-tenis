@@ -168,6 +168,22 @@ body.idle #bg, body.idle #bg2 { opacity: 0; }
   object-fit: cover; opacity: 0; transition: opacity 2s ease;
 }
 #photos img.on { opacity: 1; }
+/* Pinturas: se ven enteras, sobre una copia difuminada y oscura. */
+#photos img.blur { display: none; }
+body.fit-contain #photos img:not(.blur) { object-fit: contain; }
+body.fit-contain #photos img.blur {
+  display: block; object-fit: cover; filter: blur(4vmin) brightness(0.45);
+  transform: scale(1.15);
+}
+#caption {
+  position: fixed; right: 3vmin; top: 3vmin; max-width: 60vw; /* abajo está el indicador */
+  font-size: 2.2vmin; color: var(--fg-dim); text-align: right;
+  text-shadow: 0 0.2vmin 1vmin rgba(0,0,0,0.8);
+  opacity: 0; transition: opacity 1s ease;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+body.idle.has-photos #caption:not(:empty) { opacity: 1; }
+@media (max-aspect-ratio: 5/4) { #caption { top: auto; bottom: 3vmin; } }
 /* Oscurecer abajo a la izquierda para que se lea la hora sobre cualquier foto. */
 #photos::after {
   content: ""; position: absolute; inset: 0;
